@@ -206,6 +206,29 @@ describe('MCP content', () => {
         expect(text).toMatch(/…\[truncated \d+ characters\]$/);
     });
 
+    it("names the tools in the assistant's own messages as MCP serves them, and leaves the library's text alone", () => {
+        const result = toMcpResult('search_in_document', {
+            items: [{ title: 'Why read_document beats skimming' }],
+            note: '3 more page(s) were not included. Call read_document again with pages: [...] to read them.',
+            search_note: 'Nothing matched by meaning; `item_search_by_metadata` reads the library directly.',
+            error: 'Topic search failed. Search with `item_search_by_metadata` (title keywords) instead.',
+        });
+        // A result that reports a failure is marked as one, as MCP clients read it.
+        expect(result.isError).toBe(true);
+        const parsed = JSON.parse((result.content[0] as any).text);
+        expect(parsed.note).toBe('3 more page(s) were not included. Call read_attachment again with pages: [...] to read them.');
+        expect(parsed.search_note).toBe('Nothing matched by meaning; `search_by_metadata` reads the library directly.');
+        expect(parsed.error).toBe('Topic search failed. Search with `search_by_metadata` (title keywords) instead.');
+        expect(parsed.items[0].title).toBe('Why read_document beats skimming');
+    });
+
+    it('names the tools in a failure as MCP serves them, outside what was asked for in quotes', () => {
+        expect(toMcpError(new Error('No match for "get_metadata". Try item_search_by_topic.'))).toEqual({
+            content: [{ type: 'text', text: 'No match for "get_metadata". Try search_by_topic.' }],
+            isError: true,
+        });
+    });
+
     it('turns a failure into a tool error the model can read, worded as the tool worded it', () => {
         expect(toMcpError(new Error('attachment_id "read_document" is not a valid id.'))).toEqual({
             content: [{ type: 'text', text: 'attachment_id "read_document" is not a valid id.' }],

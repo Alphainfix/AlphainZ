@@ -39,10 +39,10 @@ import { t, tn } from '../../src/utils/i18n';
  * a new thread. The wire path reads this synchronously when building the next
  * request.
  */
-/** The summary keeps the ids the answers cite sources by, so later turns can still cite them. */
+/** The summary keeps the ids and links the answers cite sources by, so later turns can still cite them. */
 const SUMMARY_PROMPT = summaryPrompt(
     'working inside their Zotero library',
-    'paper titles, page numbers, and citation ids (like u-XXXXXXXX or W123456)',
+    'paper titles, page numbers, citation ids (like u-XXXXXXXX or W123456) and note links (like [[Folder/Note]])',
 );
 
 export const threadCompactionAtom = atom<ThreadCompaction | null>(null);
@@ -83,7 +83,11 @@ export async function hydrateThreadCompaction(db: DbLike | null, userId: string,
 export async function discardThreadCompaction(db: DbLike | null, userId: string, threadId: string): Promise<boolean> {
     try {
         await db?.setThreadCompaction?.(userId, threadId, null);
-        store.set(threadCompactionAtom, null);
+        // The atom holds the open thread's record, and another thread may have
+        // been opened while this was written: leave that one's summary alone.
+        if (store.get(currentThreadIdAtom) === threadId) {
+            store.set(threadCompactionAtom, null);
+        }
         void getConversationBackend()?.writeThread(db as any, userId, threadId, new Date().toISOString());
         return true;
     } catch (error) {

@@ -23,6 +23,10 @@ import { t, tn } from '../../../src/utils/i18n';
  *
  * A request carries the summary only while automatic compaction is on, so
  * with the setting off the marker says the summary is not in use.
+ *
+ * The card belongs to the summary it was opened on: its Discard acts on that
+ * summary's thread, and when it is shown with another thread open, or after
+ * that thread got a newer summary than the one it shows, it closes.
  */
 export const CompactionMarker: React.FC = () => {
     const compaction = useAtomValue(threadCompactionAtom);
@@ -31,29 +35,37 @@ export const CompactionMarker: React.FC = () => {
 
     const openCard = () => {
         const popupId = 'compaction-summary';
+        // The thread whose summary the marker shows. Discard acts on it even
+        // when another chat opens while the click is handled or the write is
+        // still finishing.
+        const threadId = store.get(currentThreadIdAtom);
+        const close = () => store.set(removePopupMessageAtom, popupId);
         store.set(addPopupMessageAtom, {
             id: popupId,
             type: 'info',
             title: tn(compaction.runCount, 'Summary of {count} earlier exchange', 'Summary of {count} earlier exchanges'),
             expire: false,
-            customContent: createElement(CompactionSummaryCard, {
+            customContent: createElement(ThreadSummaryCard, {
+                threadId,
+                createdAt: compaction.createdAt,
                 summary: compaction.summary,
                 runCount: compaction.runCount,
                 inUse: getPref('contextCompactionEnabled') === true,
-                onDismiss: () => store.set(removePopupMessageAtom, popupId),
+                onDismiss: close,
                 onDiscard: async () => {
-                    const threadId = store.get(currentThreadIdAtom);
                     if (!threadId) return;
                     // The same owner-id rule every thread call uses — a thread
                     // from the cloud era carries its own user id, and a
                     // hardcoded local id would make this a silent no-op there.
                     const ownerId = store.get(userAtom)?.id ?? LOCAL_USER_ID;
-                    await discardThreadCompaction(
+                    const discarded = await discardThreadCompaction(
                         (Zotero as any).AlphainZ?.db ?? null,
                         ownerId,
                         threadId,
                     );
-                    store.set(removePopupMessageAtom, popupId);
+                    // The card stays, and says so, when the summary is still there.
+                    if (!discarded) throw new Error('The summary was not discarded.');
+                    close();
                 },
             }),
         });
@@ -103,9 +115,11 @@ export const CompactionSummaryCard: React.FC<{
     /** Whether requests carry the summary, which they do while automatic compaction is on. */
     inUse?: boolean;
     onDismiss: () => void;
+    /** Rejects when the summary could not be discarded; the card then says so. */
     onDiscard: () => Promise<void>;
 }> = ({ summary, runCount, inUse = true, onDismiss, onDiscard }) => {
     const [busy, setBusy] = React.useState(false);
+    const [failed, setFailed] = React.useState(false);
     return (
         <div className="display-flex flex-col gap-2 px-1">
             <div
@@ -141,14 +155,47 @@ export const CompactionSummaryCard: React.FC<{
                     disabled={busy}
                     onClick={() => {
                         setBusy(true);
-                        void onDiscard().finally(() => setBusy(false));
+                        setFailed(false);
+                        void onDiscard()
+                            .catch(() => setFailed(true))
+                            .finally(() => setBusy(false));
                     }}
                 >
                     {t('Discard summary')}
                 </Button>
             </div>
+            {failed && (
+                <div className="text-sm font-color-red" role="alert">
+                    {t('The summary could not be discarded. Try again.')}
+                </div>
+            )}
         </div>
     );
+};
+
+/**
+ * The card as the marker opens it, for one summary of one thread. It closes
+ * when it is shown while another thread is open or a new one was started, and
+ * when that thread has a newer summary than the one it shows: before it is
+ * painted, so its Discard never stands for a summary the user is not looking
+ * at. It stays while the same thread is loaded again.
+ */
+const ThreadSummaryCard: React.FC<React.ComponentProps<typeof CompactionSummaryCard> & {
+    /** The thread the card was opened in. */
+    threadId: string | null;
+    /** When the summary it shows was written. */
+    createdAt: string;
+}> = ({ threadId, createdAt, ...card }) => {
+    const openThreadId = useAtomValue(currentThreadIdAtom);
+    const record = useAtomValue(threadCompactionAtom);
+    // No record is not a newer one: the open thread's record is briefly
+    // cleared while that thread loads again.
+    const stale = openThreadId !== threadId || (record !== null && record.createdAt !== createdAt);
+    const { onDismiss } = card;
+    React.useLayoutEffect(() => {
+        if (stale) onDismiss();
+    }, [stale, onDismiss]);
+    return stale ? null : <CompactionSummaryCard {...card} />;
 };
 
 export default CompactionMarker;

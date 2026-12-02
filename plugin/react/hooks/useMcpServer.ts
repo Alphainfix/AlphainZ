@@ -19,6 +19,7 @@ import { useEffect } from 'react';
 import { useAtomValue } from 'jotai';
 import { MCPService } from '../../src/services/mcpService';
 import { mcpLibraryTools } from './mcpLibraryTools';
+import { withMcpToolNamesInMessage } from './mcpToolNames';
 import {
     handleItemSearchByTopicRequest,
     handleItemSearchByMetadataRequest,
@@ -691,9 +692,10 @@ function getMcpAttachmentStatus(attachment: any): string {
     return attachment.path ? 'available' : 'unavailable';
 }
 
+/** A failure for the client, naming the assistant's tools as MCP serves them (a search's error may point at one). */
 function mcpError(message: string) {
     return {
-        content: [{ type: 'text', text: message }],
+        content: [{ type: 'text', text: withMcpToolNamesInMessage(message) }],
         isError: true,
     };
 }

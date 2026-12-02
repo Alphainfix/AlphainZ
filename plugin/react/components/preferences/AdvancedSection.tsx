@@ -12,10 +12,9 @@ import {
     type JoinOutcome,
 } from '../../utils/syncModeSwitch';
 import Button from "@beaver/agent-ui/primitives/Button";
-import {SettingsGroup, SettingsRow, DocLink} from "./components/SettingsElements";
+import {SettingsGroup, SettingsRow} from "./components/SettingsElements";
 import { dataProviderEnabledAtom, mcpCreateNoteToolEnabledAtom, mcpServerEnabledAtom } from "../../atoms/ui";
-import { isMcpServerSupportedAtom } from "../../atoms/profile";
-import { useAtom, useAtomValue, useSetAtom } from "jotai";
+import { useAtom, useSetAtom } from "jotai";
 import { currentMessageExternalFilesAtom } from "../../atoms/messageComposition";
 import { ensureMcpBridgeScript } from "../../hooks/useMcpServer";
 import { copyToClipboard } from "../../utils/clipboard";
@@ -24,13 +23,13 @@ import { TickIcon, CopyIcon } from "../icons/icons";
 import CustomInstructionsSection from "./CustomInstructionsSection";
 import RunLimitsSection from "./RunLimitsSection";
 import ConversationViewSection from "./ConversationViewSection";
+import ObsidianVaultSection from "./ObsidianVaultSection";
 import {
     deleteAllExternalFiles,
     getExternalFilesStats,
     revealExternalFilesDir,
 } from "../../../src/services/externalFiles";
 import { t, tn } from '../../../src/utils/i18n';
-import { tr } from '../../utils/i18nNodes';
 
 /** What joining a sync location did, in the words of the Export row. */
 export function describeJoinOutcome(outcome: JoinOutcome): string {
@@ -246,7 +245,6 @@ const AdvancedSection: React.FC = () => {
     const [mcpCreateNoteToolEnabled, setMcpCreateNoteToolEnabled] = useAtom(mcpCreateNoteToolEnabledAtom);
     const [mcpCopied, setMcpCopied] = useState(false);
     const [mcpHttpCopied, setMcpHttpCopied] = useState(false);
-    const isMcpServerSupported = useAtomValue(isMcpServerSupportedAtom);
 
     // --- MCP Server port ---
     const mcpServerPort = useMemo(() => {
@@ -300,18 +298,16 @@ const AdvancedSection: React.FC = () => {
 
     // --- Toggle MCP server enabled ---
     const handleMcpServerToggle = useCallback(() => {
-        if (!isMcpServerSupported) return;
         const newValue = !mcpServerEnabled;
         setPref('mcpServerEnabled', newValue);
         setMcpServerEnabled(newValue);
-    }, [mcpServerEnabled, isMcpServerSupported, setMcpServerEnabled]);
+    }, [mcpServerEnabled, setMcpServerEnabled]);
 
     const handleMcpCreateNoteToolToggle = useCallback(() => {
-        if (!isMcpServerSupported) return;
         const newValue = !mcpCreateNoteToolEnabled;
         setPref('mcpCreateNoteToolEnabled', newValue);
         setMcpCreateNoteToolEnabled(newValue);
-    }, [mcpCreateNoteToolEnabled, isMcpServerSupported, setMcpCreateNoteToolEnabled]);
+    }, [mcpCreateNoteToolEnabled, setMcpCreateNoteToolEnabled]);
 
     // --- Long conversations: compaction + old-run trimming ---
     const [compactionEnabled, setCompactionEnabled] = useState(() => getPref('contextCompactionEnabled') === true);
@@ -638,21 +634,17 @@ const AdvancedSection: React.FC = () => {
             {/* ===== MCP SERVER ===== */}
             <div className="display-flex flex-row items-center gap-2" style={{ marginTop: '20px', marginBottom: '6px', paddingLeft: '2px' }}>
                 <div className="text-lg font-color-primary font-bold">{t('MCP Server')}</div>
-                <span className="text-xs font-color-secondary px-15 py-05 rounded-md bg-quinary border-quinary">{t('Experimental')}</span>
             </div>
             <div className="text-base font-color-secondary mb-2" style={{ paddingLeft: '2px' }}>
                 {t('The MCP server lets AI coding tools like Claude Code, Cursor, and Windsurf search and access your Zotero library.')}
-                {' '}{tr('See our {guide} for setup instructions.', { guide: <DocLink path="mcp-server">{t('MCP server guide')}</DocLink> })}
+                {' '}{t('Turn it on, then copy one of the configurations below into the tool’s MCP settings.')}
             </div>
             <SettingsGroup>
                 <SettingsRow
                     title={t('Enable MCP Server')}
                     description={t('Endpoint at localhost:{port}', { port: String(mcpServerPort) })}
                     onClick={handleMcpServerToggle}
-                    disabled={!isMcpServerSupported}
-                    tooltip={isMcpServerSupported
-                        ? t('Expose your Zotero library to MCP-compatible AI tools')
-                        : t('Only available with AlphainZ Pro')}
+                    tooltip={t('Expose your Zotero library to MCP-compatible AI tools')}
                     control={
                         <div className="display-flex flex-row items-center gap-2">
                             <input
@@ -661,8 +653,7 @@ const AdvancedSection: React.FC = () => {
                                 checked={mcpServerEnabled}
                                 onChange={handleMcpServerToggle}
                                 onClick={(e) => e.stopPropagation()}
-                                disabled={!isMcpServerSupported}
-                                style={{ cursor: isMcpServerSupported ? 'pointer' : 'not-allowed', margin: 0 }}
+                                style={{ cursor: 'pointer', margin: 0 }}
                             />
                         </div>
                     }
@@ -672,10 +663,7 @@ const AdvancedSection: React.FC = () => {
                     description={t('Allow MCP clients to create Zotero notes. Changing setting requires reloading of the MCP server.')}
                     onClick={handleMcpCreateNoteToolToggle}
                     hasBorder
-                    disabled={!isMcpServerSupported}
-                    tooltip={isMcpServerSupported
-                        ? t('Advertise and allow the create_note MCP tool')
-                        : t('Only available with AlphainZ Pro')}
+                    tooltip={t('Advertise and allow the create_note MCP tool')}
                     control={
                         <div className="display-flex flex-row items-center gap-2">
                             <input
@@ -684,8 +672,7 @@ const AdvancedSection: React.FC = () => {
                                 checked={mcpCreateNoteToolEnabled}
                                 onChange={handleMcpCreateNoteToolToggle}
                                 onClick={(e) => e.stopPropagation()}
-                                disabled={!isMcpServerSupported}
-                                style={{ cursor: isMcpServerSupported ? 'pointer' : 'not-allowed', margin: 0 }}
+                                style={{ cursor: 'pointer', margin: 0 }}
                             />
                         </div>
                     }
@@ -734,6 +721,9 @@ const AdvancedSection: React.FC = () => {
                     }
                 />
             </SettingsGroup>
+
+            {/* ===== OBSIDIAN NOTES (ALPHAINO) ===== */}
+            <ObsidianVaultSection />
         </>
     );
 };

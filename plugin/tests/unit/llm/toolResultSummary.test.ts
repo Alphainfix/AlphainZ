@@ -76,6 +76,14 @@ describe('summarizing the rest', () => {
             .toBe('pages 1-8 of 45');
     });
 
+    it('keeps every path of a picture search: later messages embed or open a picture by its path', () => {
+        const images = Array.from({ length: 6 }, (_, i) => ({ path: `Attachments/Field trip/Pasted image 2025101212345${i}.png`, score: 0.5 }));
+        const line = summarizeToolResult('search_vault_images', { images });
+        expect(line.startsWith('6 image(s): ')).toBe(true);
+        for (const image of images) expect(line).toContain(image.path);
+        expect(summarizeToolResult('search_vault_images', { images: [] })).toBe('0 image(s)');
+    });
+
     it('counts search results', () => {
         expect(summarizeToolResult('search_library_fulltext', { matches: [1, 2, 3] })).toBe('3 match(es)');
     });

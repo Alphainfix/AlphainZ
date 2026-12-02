@@ -734,8 +734,11 @@ function finishAgentConfig(
 /**
  * System prompt for a run, with the current configuration folded in.
  *
- * Each input here is a setting, not something about the turn, so the prompt
- * stays identical from one message to the next until the user changes one.
+ * No input here is about the turn, so the prompt stays the same from one
+ * message to the next. Most inputs are settings; the rest follow the computer
+ * (whether the embedding index is ready, and `obsidianVault`: whether the
+ * user's Obsidian notes can be reached), and each change costs one miss of the
+ * provider's prompt cache.
  */
 export function buildAgentSystemPrompt(
     context: Omit<PromptContext, 'semanticSearchAvailable' | 'literatureLookups' | 'writesAllowed' | 'readsImages' | 'interfaceLanguage'> = {},

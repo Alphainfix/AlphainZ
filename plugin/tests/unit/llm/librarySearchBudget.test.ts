@@ -18,7 +18,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@beaver/agent-core/platform/logger', () => ({ logger: vi.fn() }));
 
-import { withLibrarySearchBudgetForTest as budgeted } from '../../../react/atoms/executeLocalRun';
+import {
+    withLibrarySearchBudgetForTest as budgeted,
+    withVaultSearchBudgetForTest as vaultBudgeted,
+} from '../../../react/atoms/executeLocalRun';
 
 function counting() {
     const calls: string[] = [];
@@ -90,5 +93,36 @@ describe('the library search budget', () => {
         const run = budgeted(dispatch as any);
         for (let i = 0; i < 25; i += 1) await run('item_search_by_topic', {}, {} as any);
         expect(calls).toHaveLength(20);
+    });
+});
+
+describe('the budget for searches of the Obsidian notes', () => {
+    it('caps the searches of the notes at the same number, counted apart from the library', async () => {
+        const { calls, dispatch } = counting();
+        const run = vaultBudgeted(dispatch as any, 3);
+        for (const name of ['obsidian_search_vault_fulltext', 'obsidian_note_search_by_topic', 'obsidian_note_search_by_metadata']) {
+            await run(name, {}, {} as any);
+        }
+        const refusal: any = await run('obsidian_find_comments', {}, {} as any);
+        expect(calls).toHaveLength(3);
+        expect(refusal.refused).toBe(true);
+        expect(refusal.note).toMatch(/Searches of the user's Obsidian notes are capped at 3 per question/);
+        expect(refusal.note).toMatch(/Library searches per question/);
+    });
+
+    it('does not count reading a note, or the library\'s searches', async () => {
+        const { calls, dispatch } = counting();
+        const run = vaultBudgeted(dispatch as any, 1);
+        for (let i = 0; i < 5; i += 1) await run('obsidian_read_note', {}, {} as any);
+        for (let i = 0; i < 5; i += 1) await run('item_search_by_topic', {}, {} as any);
+        await run('obsidian_search_vault_fulltext', {}, {} as any);
+        expect(calls).toHaveLength(11);
+    });
+
+    it('has no limit when the setting says so', async () => {
+        const { calls, dispatch } = counting();
+        const run = vaultBudgeted(dispatch as any, null);
+        for (let i = 0; i < 30; i += 1) await run('obsidian_search_vault_fulltext', {}, {} as any);
+        expect(calls).toHaveLength(30);
     });
 });

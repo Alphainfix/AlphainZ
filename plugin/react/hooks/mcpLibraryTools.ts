@@ -25,6 +25,9 @@ import { EMBEDDING_PRESETS } from '@beaver/agent-llm/embeddings';
 import { createZoteroDataProvider } from '../../src/services/zoteroDataProvider';
 import { getPref } from '../../src/utils/prefs';
 import { figuresTool, fulltextTool } from '../atoms/librarySearchTools';
+import { withMcpNamesInMessages, withMcpToolNames, withMcpToolNamesInMessage } from './mcpToolNames';
+
+export { withMcpToolNames };
 
 /** The tools this module serves, in the order clients list them. */
 export const MCP_LIBRARY_TOOL_NAMES = [
@@ -39,30 +42,6 @@ export const MCP_LIBRARY_TOOL_NAMES = [
 ] as const;
 
 export type McpLibraryToolName = (typeof MCP_LIBRARY_TOOL_NAMES)[number];
-
-/*
- * The assistant's names for the tools MCP serves under other names.
- *
- * The assistant's tool descriptions point at its tools by name ("then
- * read_document those pages"). An MCP client has no tool by those names, so in
- * the descriptions each one becomes the MCP tool that does the same job. Both
- * number pages from 1, counted from the first page of the file. Results are
- * left as they are: they hold the library's own text, which may contain these
- * words.
- */
-const MCP_NAME_FOR: Readonly<Record<string, string>> = {
-    item_search_by_topic: 'search_by_topic',
-    item_search_by_metadata: 'search_by_metadata',
-    get_metadata: 'get_item_details',
-    read_document: 'read_attachment',
-};
-
-const ASSISTANT_TOOL_NAME = /\b(?:item_search_by_topic|item_search_by_metadata|get_metadata|read_document)\b/g;
-
-/** Rewrite the assistant's tool names in a tool description to the MCP tools that do the same job. */
-export function withMcpToolNames(text: string): string {
-    return text.replace(ASSISTANT_TOOL_NAME, (name) => MCP_NAME_FOR[name] ?? name);
-}
 
 /*
  * Written for MCP rather than taken from the assistant. The assistant's version
@@ -200,7 +179,11 @@ export interface McpToolResult {
     isError?: boolean;
 }
 
-/** Pack one shaped tool result into MCP content: text, plus the pixels of an image result. */
+/**
+ * Pack one shaped tool result into MCP content: text, plus the pixels of an
+ * image result. A result that reports a failure in an `error` field is
+ * marked as one, which is how an MCP client tells a failed call.
+ */
 export function toMcpResult(name: string, value: unknown): McpToolResult {
     if (isToolImagesResult(value)) {
         const count = value.images.length;
@@ -215,13 +198,17 @@ export function toMcpResult(name: string, value: unknown): McpToolResult {
             ],
         };
     }
-    return { content: [{ type: 'text', text: serializeToolResult(withZoteroLinks(value), toolResultCharBudget(name)) }] };
+    const failed = isPlainObject(value) && typeof value.error === 'string' && value.error.trim() !== '';
+    return {
+        content: [{ type: 'text', text: serializeToolResult(withZoteroLinks(withMcpNamesInMessages(value)), toolResultCharBudget(name)) }],
+        ...(failed ? { isError: true } : {}),
+    };
 }
 
-/** A failure the model can read and correct from, rather than a protocol error. */
+/** A failure the model can read and correct from, rather than a protocol error, naming tools as MCP serves them. */
 export function toMcpError(error: unknown): McpToolResult {
     const message = error instanceof Error ? error.message : String(error);
-    return { content: [{ type: 'text', text: message }], isError: true };
+    return { content: [{ type: 'text', text: withMcpToolNamesInMessage(message) }], isError: true };
 }
 
 // ---------------------------------------------------------------------------

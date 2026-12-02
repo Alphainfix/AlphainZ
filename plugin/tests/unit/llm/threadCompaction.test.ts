@@ -15,6 +15,7 @@ import {
     generateThreadSummary,
     planCompaction,
     runAnswerText,
+    summaryPrompt,
     type CompactableRun,
 } from '@beaver/agent-llm/threadCompaction';
 
@@ -107,6 +108,19 @@ describe('planCompaction', () => {
         const plan = planCompaction(runs(KEEP_RECENT_RUNS + COMPACT_AFTER_RUNS), existing, null);
         expect(plan).not.toBeNull();
         expect(plan!.cover[0].id).toBe('r1');
+    });
+});
+
+describe('summaryPrompt', () => {
+    it('keeps the assistant’s suggestions out of the user’s decisions', () => {
+        // The rule sits in the section names, where the model applies it while it sorts what the user said from what the assistant proposed.
+        const prompt = summaryPrompt('working inside their Zotero library', 'paper titles and citation ids');
+        expect(prompt).toContain('Decisions and preferences the user stated (only what the User said or agreed to, never an idea that only the Assistant proposed)');
+        expect(prompt).toContain('Open questions (including any idea the Assistant proposed that the User has not taken up, marked as the assistant’s suggestion)');
+        expect(prompt).toContain('Write in the language the user wrote in, section headings included.');
+        // The input labels the two sides the way the rule names them.
+        expect(buildCompactionInput([{ id: 'r1', user_prompt: { content: 'Q' }, model_messages: [{ kind: 'response', parts: [{ part_kind: 'text', content: 'A' }] }] }]))
+            .toContain('User: Q\nAssistant: A');
     });
 });
 

@@ -311,3 +311,12 @@ pref("uiLanguage", "auto");
 // in place of the thread view's scroll bar. Off brings the scroll bar back; the
 // outline button in the header shows either way.
 pref("conversationRail", true);
+// The user's Obsidian notes, through AlphainO's MCP server (AlphainZ's sibling
+// plugin for Obsidian): offered to the assistant whenever it answers. Per
+// computer, like every address: not in the synced settings.
+pref("obsidianVaultEnabled", true);
+pref("obsidianVaultPort", 23129);
+// Set once AlphainO has offered a tool AlphainZ can use on this computer: from
+// then on the assistant is told when the notes are out of reach, instead of
+// never hearing of them.
+pref("obsidianVaultSeen", false);

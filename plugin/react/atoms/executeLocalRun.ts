@@ -58,6 +58,7 @@ import {
 } from './importDestination';
 import { indexItemAttachmentsAtom } from './fulltextIndex';
 import { figureSearchAvailable, figuresTool, fulltextTool } from './librarySearchTools';
+import { obsidianForQuestion } from '../../src/services/obsidian';
 import { awaitApproval, nextApprovalId } from '../utils/localApprovals';
 import { awaitAnswer, nextQuestionId, resolveLocalQuestion, type QuestionOutcome } from '../utils/localQuestions';
 import { addPendingQuestionAtom, removePendingQuestionAtom } from '@beaver/agent-core/run-state/pendingQuestions';
@@ -238,24 +239,69 @@ export const withLibrarySearchBudgetForTest = (
 ) => withLibrarySearchBudget(d, limit);
 
 function withLibrarySearchBudget(dispatch: ToolDispatcher, limit: number | null): ToolDispatcher {
+    return withSearchBudget(dispatch, limit, LIBRARY_SEARCH_TOOLS, (cap) =>
+        `Library searches are capped at ${cap} per question `
+        + 'and this one has used them all. Answer from what the earlier searches '
+        + 'returned, and say plainly which part you could not confirm. Rephrasing '
+        + 'the query again will not be run. If the user needs more, the limit is '
+        + '"Library searches per question" in Settings → Advanced.');
+}
+
+/**
+ * The searches of the user's Obsidian notes (AlphainO's tools, under
+ * `obsidian_`). A model rephrases a search of the notes in a loop the same way
+ * it does one of the library, so they have their own budget of the same size.
+ */
+const VAULT_SEARCH_TOOLS = [
+    'obsidian_search_vault_fulltext',
+    'obsidian_note_search_by_topic',
+    'obsidian_note_search_by_metadata',
+    'obsidian_find_comments',
+] as const;
+
+/**
+ * How much of an Obsidian tool's result stays in the run, in characters: the
+ * searches get what the library's searches get, and reading the comments on
+ * a note what reading a paper's annotations gets. A result stays in the
+ * messages for every later request of the run, so a list of hits is kept
+ * short; reading a note keeps the loop's general cap.
+ */
+const VAULT_RESULT_BUDGETS: Readonly<Record<string, number>> = {
+    obsidian_search_vault_fulltext: 12_000,
+    obsidian_note_search_by_topic: 12_000,
+    obsidian_note_search_by_metadata: 12_000,
+    obsidian_search_in_note: 12_000,
+    obsidian_find_comments: 12_000,
+    obsidian_get_comments: 20_000,
+};
+
+/** Exported for the budget's own test; the runner uses it directly. */
+export const withVaultSearchBudgetForTest = (d: ToolDispatcher, limit: number | null) => withVaultSearchBudget(d, limit);
+
+function withVaultSearchBudget(dispatch: ToolDispatcher, limit: number | null): ToolDispatcher {
+    return withSearchBudget(dispatch, limit, VAULT_SEARCH_TOOLS, (cap) =>
+        `Searches of the user's Obsidian notes are capped at ${cap} per question `
+        + 'and this one has used them all. Answer from what the earlier searches '
+        + 'returned, and say plainly which part you could not confirm. Rephrasing '
+        + 'the query again will not be run. If the user needs more, the limit is the '
+        + 'same number as "Library searches per question" in Settings → Advanced.');
+}
+
+/** `dispatch` with the calls to `tools` refused, with `note(limit)`, once `limit` of them have run. */
+function withSearchBudget(
+    dispatch: ToolDispatcher,
+    limit: number | null,
+    tools: readonly string[],
+    note: (limit: number) => string,
+): ToolDispatcher {
     // No limit: the request limit still bounds the run.
     if (limit === null) return dispatch;
     const budget = { used: 0 };
-    const searches = new Set<string>(LIBRARY_SEARCH_TOOLS);
+    const searches = new Set<string>(tools);
     return async (name, args, context) => {
         if (!searches.has(name)) return dispatch(name, args, context);
         budget.used += 1;
-        if (budget.used > limit) {
-            return {
-                refused: true,
-                note:
-                    `Library searches are capped at ${limit} per question `
-                    + 'and this one has used them all. Answer from what the earlier searches '
-                    + 'returned, and say plainly which part you could not confirm. Rephrasing '
-                    + 'the query again will not be run. If the user needs more, the limit is '
-                    + '"Library searches per question" in Settings → Advanced.',
-            };
-        }
+        if (budget.used > limit) return { refused: true, note: note(limit) };
         return dispatch(name, args, context);
     };
 }
@@ -2365,9 +2411,20 @@ export async function executeLocalRequest(
     // Nothing about this turn goes into the system prompt: the open document,
     // the page, a selected passage and the selection-question rule all ride in
     // the user message (composeUserContent), so the system message — the first
-    // thing every request sends — is identical from turn to turn and the
-    // provider's prompt cache covers the whole conversation before it.
-    const systemPrompt = buildAgentSystemPrompt();
+    // thing every request sends — stays the same from turn to turn and the
+    // provider's prompt cache covers the whole conversation before it. One
+    // part follows something outside the settings: whether the user's
+    // Obsidian notes can be reached, which changes only when AlphainO starts
+    // or stops answering, at the cost of one cache miss.
+    /*
+     * The user's Obsidian notes, through AlphainO's MCP server, when it
+     * answers. A listing is reused for a minute and a failure for half a
+     * minute; on a computer where AlphainO has never offered its tools, a
+     * question waits for it only a moment. Asked before the prompt is built,
+     * since the prompt says whether the notes are there.
+     */
+    const vault = await obsidianForQuestion(signal, config.readsImages);
+    const systemPrompt = buildAgentSystemPrompt({ obsidianVault: vault.promptState });
 
     /*
      * The thread's rolling summary rides ahead of the replayed history, and
@@ -2448,7 +2505,9 @@ export async function executeLocalRequest(
      * drift from the tools the way five call sites would.
      */
     const READS_A_DOCUMENT = new Set(['read_document', 'search_in_document', 'view_page_images']);
+    const vaultDispatch = vault.dispatch ? withVaultSearchBudget(vault.dispatch, limits.librarySearches) : null;
     const dispatch: typeof rawDispatch = async (name, args, context) => {
+        if (vaultDispatch && vault.owns(name)) return vaultDispatch(name, args, context);
         const id = READS_A_DOCUMENT.has(name) ? String((args as any)?.attachment_id ?? '').trim() : '';
         if (id) recordReadAttachment(run.id, id);
         const result = await rawDispatch(name, args, context);
@@ -2473,7 +2532,7 @@ export async function executeLocalRequest(
     logger(
         `executeLocalRequest: run ${run.id}, ${messages.length} messages, ${
             config.tools.length + 1
-        } tools`,
+        } tools, ${vault.schemas.length} Obsidian tools (${vault.promptState})`,
     );
 
     try {
@@ -2495,6 +2554,7 @@ export async function executeLocalRequest(
                 ...LITERATURE_GRAPH_TOOLS,
                 ...(fulltextAvailable ? [FULLTEXT_TOOL_SCHEMA] : []),
                 ...(figuresAvailable ? [FIGURE_TOOL_SCHEMA] : []),
+                ...vault.schemas,
                 ...(writesAllowed ? WRITE_TOOL_SCHEMAS : []),
             ],
             dispatch,
@@ -2505,6 +2565,7 @@ export async function executeLocalRequest(
             maxIterations: limits.modelRequests,
             outputTokenLimit: config.outputTokenLimit,
             writeTools: WRITE_TOOL_NAMES,
+            toolResultBudgets: VAULT_RESULT_BUDGETS,
         });
     } catch (error) {
         // runLocalAgent reports through onError before rethrowing; this guard

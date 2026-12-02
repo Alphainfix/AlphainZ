@@ -20,6 +20,18 @@ import { registerZoteroLibraryIdentity } from '../src/utils/libraryIdentity';
 vi.mock('@beaver/agent-llm/prefs', async () => await import('../src/utils/prefs'));
 
 // ---------------------------------------------------------------------------
+// The user's Obsidian notes (src/services/obsidian)
+// ---------------------------------------------------------------------------
+// Every question's run asks AlphainO's MCP server (127.0.0.1:23129, on by
+// default) for its tools. No test may reach the AlphainO a developer has
+// running, so a run gets none here; the tests about the notes put the real
+// module back with a `vi.mock(…, importOriginal)` of their own.
+vi.mock('../src/services/obsidian', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../src/services/obsidian')>()),
+    obsidianForQuestion: async () => ({ schemas: [], dispatch: null, owns: () => false, promptState: 'off' as const }),
+}));
+
+// ---------------------------------------------------------------------------
 // Worker-scope `self` — code inside src/beaver-extract/worker/ references
 // `self` at module-load time (e.g. workerScope.ts). Tests run in node, where
 // `self` is undefined; alias it to globalThis so worker-only modules can be

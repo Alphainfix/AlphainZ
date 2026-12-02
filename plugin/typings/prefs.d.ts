@@ -134,6 +134,9 @@ declare namespace _ZoteroTypes {
       "uiColorScheme": string;
       "uiLanguage": string;
       "conversationRail": boolean;
+      "obsidianVaultEnabled": boolean;
+      "obsidianVaultPort": number;
+      "obsidianVaultSeen": boolean;
     };
   }
 }

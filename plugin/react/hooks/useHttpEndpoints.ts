@@ -370,6 +370,7 @@ const ENDPOINT_PATHS = [
     '/alphainz/test/ui-click',
     '/alphainz/test/ui-click-text',
     '/alphainz/test/ui-text',
+    '/alphainz/test/ui-type',
     '/alphainz/test/layout-probe',
     '/alphainz/test/reading-probe',
     '/alphainz/test/zotero-view',
@@ -1612,7 +1613,7 @@ async function handleTestUiClickHttpRequest(request: any) {
     const selector = String(request?.selector ?? '');
     if (!selector) return { ok: false, error: 'selector is required' };
     const index = Number(request?.index ?? 0);
-    const win: any = Zotero.getMainWindow();
+    const win: any = probeWindow(request?.window);
     const doc = win?.document;
     const nodes = Array.from(doc?.querySelectorAll(selector) ?? []) as any[];
     const target = nodes[index];
@@ -1635,11 +1636,29 @@ async function handleTestUiTextHttpRequest(request: any) {
     const win = probeWindow(request?.window);
     const doc = win?.document;
     if (!doc) return { ok: false, error: 'window not open' };
-    const selector = String(request?.selector || (request?.window === 'preferences' ? 'body' : '#alphainz-pane-library'));
+    // The settings window is a XUL document, with no body.
+    const selector = String(request?.selector || (request?.window === 'preferences' ? ':root' : '#alphainz-pane-library'));
     const el = doc.querySelector(selector) as HTMLElement | null;
     if (!el) return { ok: false, error: `nothing matches ${selector}` };
     const text = String(el.innerText ?? el.textContent ?? '').replace(/\n{3,}/g, '\n\n');
     return { ok: true, text: text.slice(0, Number(request?.limit ?? 20000)) };
+}
+
+/** Type into a field, as a keystroke would set it, so React sees the change (default: the main window). */
+async function handleTestUiTypeHttpRequest(request: any) {
+    const selector = String(request?.selector ?? '');
+    if (!selector) return { ok: false, error: 'selector is required' };
+    const win = probeWindow(request?.window);
+    const doc = win?.document;
+    if (!doc) return { ok: false, error: 'window not open' };
+    const field = doc.querySelector(selector) as HTMLInputElement | null;
+    if (!field) return { ok: false, error: `nothing matches ${selector}` };
+    const value = String(request?.value ?? '');
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set;
+    if (setter) setter.call(field, value);
+    else field.value = value;
+    field.dispatchEvent(new win.Event('input', { bubbles: true }));
+    return { ok: true, value: field.value };
 }
 
 /** Click the control that shows `text` (or has it as its aria-label), the `index`th if several do. */
@@ -2361,6 +2380,9 @@ function registerEndpoints(): boolean {
 
         Zotero.Server.Endpoints['/alphainz/test/ui-text'] =
             createEndpoint(handleTestUiTextHttpRequest);
+
+        Zotero.Server.Endpoints['/alphainz/test/ui-type'] =
+            createEndpoint(handleTestUiTypeHttpRequest);
 
         Zotero.Server.Endpoints['/alphainz/test/layout-probe'] =
             createEndpoint(handleTestLayoutProbeHttpRequest);

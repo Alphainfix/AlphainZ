@@ -36,11 +36,12 @@ const hugeResult = {
     hits: Array.from({ length: 400 }, (_, i) => ({ title: `Paper ${i} — ${'x'.repeat(400)}` })),
 };
 
-async function resultSizeFor(toolName: string): Promise<number> {
+async function resultSizeFor(toolName: string, toolResultBudgets?: Record<string, number>): Promise<number> {
     const provider = twoTurnProvider(toolName);
     await runAgentLoop([{ role: 'user', content: 'go' }], {
         provider,
         dispatch: async () => hugeResult,
+        ...(toolResultBudgets ? { toolResultBudgets } : {}),
     });
     const second = provider.calls[1] ?? [];
     const toolMessage = second.find((m: any) => m.role === 'tool');
@@ -65,5 +66,18 @@ describe('how much of a tool result the model is handed', () => {
     it('leaves a document read the large budget', async () => {
         // This is the case the 60k budget exists for: a page of a paper.
         expect(await resultSizeFor('read_document')).toBeGreaterThan(20_000);
+    });
+});
+
+describe('caps a client passes in for its own tools', () => {
+    it('applies a cap given for a tool the loop does not know', async () => {
+        expect(await resultSizeFor('obsidian_search_vault_fulltext')).toBeGreaterThan(20_000);
+        expect(await resultSizeFor('obsidian_search_vault_fulltext', { obsidian_search_vault_fulltext: 12_000 })).toBeLessThanOrEqual(12_500);
+    });
+
+    it('leaves other tools as they were, and ignores a cap that is not a positive number', async () => {
+        expect(await resultSizeFor('item_search_by_topic', { obsidian_search_vault_fulltext: 12_000 })).toBeLessThanOrEqual(12_500);
+        expect(await resultSizeFor('read_document', { obsidian_search_vault_fulltext: 12_000 })).toBeGreaterThan(20_000);
+        expect(await resultSizeFor('obsidian_read_note', { obsidian_read_note: 0 })).toBeGreaterThan(20_000);
     });
 });

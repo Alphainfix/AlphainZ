@@ -146,8 +146,14 @@ describe('Settings → Advanced', () => {
     it('explains long-chat handling by its outcome', async () => {
         const { default: AdvancedSection } = await import('../../../react/components/preferences/AdvancedSection');
         const host = await render(React.createElement(AdvancedSection));
-        const text = host.textContent ?? '';
+        // The page ends with the Obsidian notes section, which names Obsidian
+        // because it is about it: it is held to the rest of the list.
+        const whole = host.textContent ?? '';
+        expect(whole).toContain('Obsidian Notes (AlphainO)');
+        const at = whole.indexOf('Obsidian Notes (AlphainO)');
+        const text = whole.slice(0, at);
         for (const pattern of SHORTHAND) expect(text).not.toMatch(pattern);
+        for (const pattern of SHORTHAND.filter((p) => p.source !== 'Obsidian')) expect(whole.slice(at)).not.toMatch(pattern);
         expect(text).toContain('so a long chat costs more and answers more slowly');
         expect(text).toContain('the model reads the summary instead of them');
         expect(text).toContain('Without a summary the model is sent only the last 10 exchanges and sees nothing older');

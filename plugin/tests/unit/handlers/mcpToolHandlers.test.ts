@@ -658,6 +658,20 @@ describe('MCP Tool Handlers (via useMcpServer)', () => {
             expect(result.content[0].text).toContain('Embedding service unavailable');
         });
 
+        it('names the tool its error points at as MCP serves it', async () => {
+            mockHandleItemSearchByTopicRequest.mockResolvedValue({
+                type: 'item_search_by_topic',
+                items: [],
+                error: 'Topic search failed. Search with `item_search_by_metadata` (title keywords, authors, journal) instead.',
+            });
+
+            const result = await callTool(endpoint, 'search_by_topic', { topic_query: 'get_metadata' });
+
+            expect(result.isError).toBe(true);
+            expect(result.content[0].text).toContain('Search with `search_by_metadata`');
+            expect(result.content[0].text).not.toContain('item_search_by_metadata');
+        });
+
         it('omits attachments key when no attachments', async () => {
             mockHandleItemSearchByTopicRequest.mockResolvedValue({
                 type: 'item_search_by_topic',

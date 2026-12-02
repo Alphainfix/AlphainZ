@@ -36,6 +36,13 @@ export interface PromptContext {
      * English. Left unset, nothing is added.
      */
     interfaceLanguage?: 'en' | 'zh-CN';
+    /**
+     * The user's Obsidian notes, through AlphainO: `available` when their
+     * `obsidian_` tools are offered, `unavailable` when they are turned on and
+     * AlphainO has offered its tools on this computer before but does not now.
+     * Left unset or `off`, the notes are not mentioned.
+     */
+    obsidianVault?: 'available' | 'unavailable' | 'off';
 }
 
 /**
@@ -287,6 +294,18 @@ const INTERFACE_CHINESE = `
 
 The user has set AlphainZ to Simplified Chinese. The app's built-in actions and suggested questions arrive as English prompts that the user did not write; answer them in Simplified Chinese. When the user writes their own words, the rules under Language above decide as usual.`;
 
+const OBSIDIAN_AVAILABLE = `
+
+## The user's Obsidian notes
+
+The user also keeps notes in Obsidian, reachable through AlphainO: the tools whose names start with \`obsidian_\` search those notes (by words, by meaning when that tool is listed, by title, tag or folder), read them, show what links to them, and read the comments on them. Each comment names who wrote it, the user, AlphainO or Claude: credit the user only with their own. Use the notes when the question is about what the user has written (their notes on a paper or a topic, drafts, plans, reading notes), or when a paper in the library connects to their own work. "This", "here" and "what I selected" mean what is open in Zotero (the paper in the reader, an attached note or passage) unless the user names Obsidian; \`obsidian_get_active_note\` is the note open in Obsidian. These tools only read: nothing here changes the notes. Obsidian notes are not Zotero notes and not papers: say which you are drawing on, and name a note by the \`link\` its results give, such as \`[[Folder/Note]]\`. Never make up a note or a link.`;
+
+const OBSIDIAN_UNAVAILABLE = `
+
+## The user's Obsidian notes
+
+The user also keeps notes in Obsidian, but they are out of reach right now: Obsidian is not open or not answering, AlphainO's MCP server is turned off in its settings, or AlphainO uses another port than the one set in AlphainZ's Settings → Advanced. If the user asks about those notes, say so.`;
+
 const SEMANTIC_UNAVAILABLE = `
 
 ## Note on tools
@@ -307,8 +326,8 @@ const SEMANTIC_UNAVAILABLE = `
  *
  * What can still move it is configuration, not the turn: the embedding index
  * coming or going, the literature-lookup limit in Settings, whether changes to
- * the library are turned on, whether the chosen model reads images, and the
- * interface language.
+ * the library are turned on, whether the chosen model reads images, the
+ * interface language, and Obsidian (AlphainO) opening or closing.
  */
 export function buildSystemPrompt(context: PromptContext = {}): string {
     let prompt = BASE
@@ -325,6 +344,12 @@ export function buildSystemPrompt(context: PromptContext = {}): string {
 
     if (context.writesAllowed === false) {
         prompt += WRITES_OFF;
+    }
+
+    if (context.obsidianVault === 'available') {
+        prompt += OBSIDIAN_AVAILABLE;
+    } else if (context.obsidianVault === 'unavailable') {
+        prompt += OBSIDIAN_UNAVAILABLE;
     }
 
     if (context.interfaceLanguage === 'zh-CN') {
