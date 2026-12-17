@@ -10,6 +10,7 @@
  * Pure: shapes in, shapes out, no Zotero and no network.
  */
 
+import { parseToolArguments } from './sse';
 import type { ChatMessage, ToolResultMessage } from './types';
 
 // ---------------------------------------------------------------------------
@@ -284,8 +285,54 @@ export interface BuildMessagesOptions {
 
 /** Replayed tool results older than the detail window are clipped to this. */
 const PRUNED_TOOL_RESULT_CHARS = 200;
-/** Replayed tool-call arguments older than the detail window are clipped to this. */
+/** Replayed tool-call arguments older than the detail window are clipped to about this. */
 const PRUNED_TOOL_ARGS_CHARS = 300;
+/** What a clipped call keeps of each long string, and of each long list. */
+const PRUNED_ARG_STRING_CHARS = 120;
+const PRUNED_ARG_LIST_ITEMS = 8;
+
+/**
+ * The first `max` UTF-16 code units of `text`, one fewer where the cut would
+ * split a surrogate pair: half a pair is serialized as a lone `\ud835`-style
+ * escape that a strict endpoint may refuse.
+ */
+function headOf(text: string, max: number): string {
+    if (text.length <= max) return text;
+    const last = text.charCodeAt(max - 1);
+    return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+function clipArgument(value: unknown): unknown {
+    if (typeof value === 'string') {
+        return value.length > PRUNED_ARG_STRING_CHARS ? `${headOf(value, PRUNED_ARG_STRING_CHARS)}…[trimmed]` : value;
+    }
+    if (Array.isArray(value)) {
+        const kept = value.slice(0, PRUNED_ARG_LIST_ITEMS).map(clipArgument);
+        return value.length > PRUNED_ARG_LIST_ITEMS
+            ? [...kept, `…[${value.length - PRUNED_ARG_LIST_ITEMS} more trimmed]`]
+            : kept;
+    }
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clipArgument(item)]));
+    }
+    return value;
+}
+
+/**
+ * An old call's arguments, shortened. They stay a JSON object, because Gemini
+ * refuses a whole request whose history holds arguments that do not parse:
+ * long strings and lists lose their tails, and arguments that still run long,
+ * or never parsed, keep the start of their text under `trimmed`.
+ */
+function clipToolArguments(argumentsJson: string): string {
+    if (argumentsJson.length <= PRUNED_TOOL_ARGS_CHARS) return argumentsJson;
+    const parsed = parseToolArguments(argumentsJson);
+    if (parsed.ok) {
+        const clipped = JSON.stringify(clipArgument(parsed.value));
+        if (clipped.length <= 2 * PRUNED_TOOL_ARGS_CHARS) return clipped;
+    }
+    return JSON.stringify({ trimmed: `${headOf(argumentsJson, PRUNED_TOOL_ARGS_CHARS)}…[trimmed]` });
+}
 
 /**
  * Shrink one old run's messages: long tool-call arguments and oversized tool
@@ -299,13 +346,13 @@ function pruneToolDetail(messages: ChatMessage[]): ChatMessage[] {
             && message.content.length > PRUNED_TOOL_RESULT_CHARS) {
             return {
                 ...message,
-                content: `${message.content.slice(0, PRUNED_TOOL_RESULT_CHARS)}…[trimmed]`,
+                content: `${headOf(message.content, PRUNED_TOOL_RESULT_CHARS)}…[trimmed]`,
             };
         }
         if (message.role === 'assistant' && message.toolCalls?.length) {
             const clipped = message.toolCalls.map((call) =>
                 call.argumentsJson && call.argumentsJson.length > PRUNED_TOOL_ARGS_CHARS
-                    ? { ...call, argumentsJson: `${call.argumentsJson.slice(0, PRUNED_TOOL_ARGS_CHARS)}…[trimmed]` }
+                    ? { ...call, argumentsJson: clipToolArguments(call.argumentsJson) }
                     : call,
             );
             return { ...message, toolCalls: clipped };
@@ -436,7 +483,7 @@ function annotationLine(attachment: any): string | null {
 
     const page = attachment.page_label ? `p.${attachment.page_label}` : null;
     const clipped = text.length > MAX_QUOTED_ANNOTATION
-        ? `${text.slice(0, MAX_QUOTED_ANNOTATION)}…`
+        ? `${headOf(text, MAX_QUOTED_ANNOTATION)}…`
         : text;
 
     const parts = [kind === 'note' ? 'Note' : 'Highlight'];
@@ -682,7 +729,7 @@ export function describePromptContext(prompt: PromptLike): string | null {
             const trimmed = selectionText.trim();
             const passage =
                 trimmed.length > MAX_SELECTION_CHARS
-                    ? `${trimmed.slice(0, MAX_SELECTION_CHARS)}…`
+                    ? `${headOf(trimmed, MAX_SELECTION_CHARS)}…`
                     : trimmed;
             lines.push(
                 passagePage !== null

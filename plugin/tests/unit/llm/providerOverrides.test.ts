@@ -118,6 +118,8 @@ describe('what the overrides change', () => {
         prefs.llmBaseUrl = 'https://legacy.example.com/v1';
         const result = buildAgentFromPrefs(vi.fn() as any);
         expect(result.ok && (result.provider as any).config.baseUrl).toBe('https://legacy.example.com/v1');
+        // OpenAI's own retirement of gpt-4o-mini does not reach another address.
+        expect(result.ok && (result.provider as any).model).toBe('gpt-4o-mini');
     });
 });
 

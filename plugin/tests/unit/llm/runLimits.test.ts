@@ -113,7 +113,7 @@ describe('the output cap a run actually sends', () => {
 
     it('follows the setting, held under the provider ceiling', () => {
         expect(maxTokensFor('deepseek', 'llmKeyDeepseek', { maxOutputTokens: 128_000 }).sent).toBe(128_000);
-        expect(maxTokensFor('openai', 'llmKeyOpenai', { maxOutputTokens: 128_000 }).sent).toBe(16_384);
+        expect(maxTokensFor('openai', 'llmKeyOpenai', { maxOutputTokens: 200_000 }).sent).toBe(128_000);
     });
 
     it('uses a custom model\'s own cap as both its default and its ceiling', () => {

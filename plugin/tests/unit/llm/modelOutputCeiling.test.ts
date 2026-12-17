@@ -47,11 +47,17 @@ describe('the output cap follows the chosen model', () => {
 
     it('holds each OpenAI model to its own ceiling', () => {
         expect(capFor('openai', 'gpt-4.1')).toEqual({ limit: 32_768, sent: 32_768 });
-        expect(capFor('openai', 'gpt-4o-mini').limit).toBe(16_384);
+        expect(capFor('openai', 'gpt-3.5-turbo').limit).toBe(16_384);
+    });
+
+    it('runs a stored gpt-4o-mini as GPT-6 Luna, under Luna\'s ceiling', () => {
+        prefs.maxOutputTokens = 200_000;
+        expect(capFor('openai', 'gpt-4o-mini').limit).toBe(128_000);
     });
 
     it('uses the preset default model when none is chosen', () => {
-        expect(capFor('openai').limit).toBe(16_384);
+        prefs.maxOutputTokens = 200_000;
+        expect(capFor('openai').limit).toBe(128_000);
     });
 
     it('leaves a preset with one ceiling for all its models as it was', () => {

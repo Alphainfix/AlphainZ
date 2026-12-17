@@ -441,8 +441,8 @@ describe('the OpenAI preset', () => {
         expect(providerSupportsReasoningEffort('openai', 'gpt-6-luna')).toBe(true);
         expect(providerSupportsReasoningEffort('openai', 'o4-mini')).toBe(true);
         expect(providerSupportsReasoningEffort('openai', 'gpt-4o-mini')).toBe(false);
-        // The model picker passes an empty snapshot for "the preset's default", gpt-4o.
-        expect(providerSupportsReasoningEffort('openai', '')).toBe(false);
+        // The model picker passes an empty snapshot for "the preset's default", GPT-6 Luna.
+        expect(providerSupportsReasoningEffort('openai', '')).toBe(true);
         expect(presetCapabilities('openai').defaultMaxTokens).toBe(32_000);
     });
 });

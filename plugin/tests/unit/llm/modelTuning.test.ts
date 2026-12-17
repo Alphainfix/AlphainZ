@@ -37,6 +37,7 @@ import {
 } from '@beaver/agent-llm/customEndpoints';
 import { buildAgentFromPrefs, providerSupportsReasoningEffort, reasoningEffortBody } from '../../../src/services/llm/agentConfig';
 import { compactionThreshold } from '@beaver/agent-llm/threadCompaction';
+import { presetCapabilities } from '@beaver/agent-llm/openAICompatible';
 
 beforeEach(() => {
     for (const k of Object.keys(prefs)) delete prefs[k];
@@ -74,6 +75,37 @@ describe('what a preset model takes when the user sets nothing', () => {
         expect(presetDefaultTiers('zhipu', 'glm-5.3-flash')).toEqual(['low', 'high', 'max']);
         expect(presetDefaultTiers('openrouter', 'z-ai/glm-5.3-flash')).toEqual(['minimal', 'low', 'medium', 'high']);
         expect(presetDefaultTiers('google', 'gemini-3.5-flash-lite')).toEqual(['minimal', 'low', 'medium', 'high']);
+    });
+
+    it('knows the tiers of the models added for the current defaults', () => {
+        // 6.2 Sol refuses `none`, like 6.1 Sol.
+        expect(presetDefaultTiers('openai', 'gpt-6.2-sol')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+        expect(presetDefaultTiers('openai', 'gpt-6-sol')).toEqual(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+        // Gemini 4 Hydrogen and Neon take xhigh; Carbon tops out at high. Either spelling of the id.
+        expect(presetDefaultTiers('google', 'gemini-4-hydrogen')).toEqual(['none', 'low', 'medium', 'high', 'xhigh']);
+        expect(presetDefaultTiers('google', 'models/gemini-4-neon')).toEqual(['none', 'low', 'medium', 'high', 'xhigh']);
+        expect(presetDefaultTiers('google', 'gemini-4-carbon')).toEqual(['none', 'low', 'medium', 'high']);
+        expect(presetDefaultTiers('google')).toEqual(['none', 'low', 'medium', 'high', 'xhigh']);
+        // GLM 5.4 takes low, high and max, on Zhipu's own API and on OpenCode Go.
+        expect(presetDefaultTiers('zhipu', 'glm-5.4')).toEqual(['low', 'high', 'max']);
+        expect(presetDefaultTiers('opencode-go', 'glm-5.4')).toEqual(['low', 'high', 'max']);
+        // MiniMax M4 takes every tier from low up, as M3.1 does.
+        expect(presetDefaultTiers('opencode-go', 'minimax-m4')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+        expect(presetDefaultTiers('opencode-go', 'minimax-m3.1-flash')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+        // DeepSeek's December build through OpenRouter takes max, as on DeepSeek's own API.
+        expect(presetDefaultTiers('openrouter', 'deepseek/deepseek-v4.1-flash-1214')).toEqual(['none', 'low', 'medium', 'high', 'max']);
+    });
+
+    it('holds the added models to what their endpoints accept', () => {
+        expect(presetCapabilities('opencode-go', 'minimax-m4').maxOutputTokens).toBe(262_144);
+        expect(presetCapabilities('opencode-go', 'minimax-m3.1-flash').maxOutputTokens).toBe(512_000);
+        expect(presetCapabilities('opencode-go', 'glm-5.4').maxOutputTokens).toBe(131_072);
+        expect(presetCapabilities('google').maxOutputTokens).toBe(65_536);
+        expect(presetCapabilities('google', 'gemini-4-carbon').maxOutputTokens).toBe(32_768);
+        expect(presetCapabilities('google', 'models/gemini-4-carbon').maxOutputTokens).toBe(32_768);
+        expect(presetCapabilities('zhipu', 'glm-5.4').maxOutputTokens).toBe(131_072);
+        expect(modelContextWindow('google', 'models/gemini-4-hydrogen')).toBe(1_048_576);
+        expect(modelContextWindow('google', '')).toBe(1_048_576);
     });
 
     it('knows the context window of the models it ships, and nothing of one it does not', () => {
@@ -132,10 +164,10 @@ describe('what the user sets for a preset model', () => {
     });
 
     it('is held under what the endpoint accepts', () => {
-        writeProviderOverrides({ openai: { tuning: { 'gpt-4o': { maxOutputTokens: 50_000 } } } } as any);
-        Object.assign(prefs, { llmProvider: 'openai', llmModel: 'gpt-4o', llmKeyOpenai: 'k' });
+        writeProviderOverrides({ openai: { tuning: { 'gpt-4.1': { maxOutputTokens: 50_000 } } } } as any);
+        Object.assign(prefs, { llmProvider: 'openai', llmModel: 'gpt-4.1', llmKeyOpenai: 'k' });
         const result = buildAgentFromPrefs(vi.fn() as any);
-        expect(result.ok && (result.provider as any).config.maxTokens).toBe(16_384);
+        expect(result.ok && (result.provider as any).config.maxTokens).toBe(32_768);
     });
 });
 

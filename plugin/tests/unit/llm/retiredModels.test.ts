@@ -16,7 +16,7 @@ vi.mock('../../../src/utils/prefs', () => ({
 vi.mock('@beaver/agent-core/platform/logger', () => ({ logger: vi.fn() }));
 
 import { KEY_PREF_BY_PROVIDER, buildAgentFromPrefs, isAgentConfigured } from '../../../src/services/llm/agentConfig';
-import { PROVIDER_PRESETS, RETIRED_MODELS, retireChoice } from '@beaver/agent-llm/openAICompatible';
+import { PROVIDER_PRESETS, RETIRED_BY_PROVIDER, RETIRED_MODELS, retireChoice } from '@beaver/agent-llm/openAICompatible';
 import { localModelFromPrefs, localModelsFromPrefs } from '../../../react/atoms/models';
 
 beforeEach(() => {
@@ -34,9 +34,62 @@ describe('retireChoice', () => {
     it('maps the retired OpenRouter ids, and leaves everything else alone', () => {
         expect(retireChoice('openrouter', 'deepseek/deepseek-v4-flash')).toEqual({ provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash' });
         expect(retireChoice('openrouter', 'stealth/ox-alpha')).toEqual({ provider: 'openrouter', model: 'z-ai/glm-5.3-flash' });
-        expect(retireChoice('openai', 'gpt-4o-mini')).toEqual({ provider: 'openai', model: 'gpt-4o-mini' });
+        expect(retireChoice('openai', 'gpt-4.1')).toEqual({ provider: 'openai', model: 'gpt-4.1' });
         expect(retireChoice('custom:ep-1', 'deepseek-v4-pro')).toEqual({ provider: 'custom:ep-1', model: 'deepseek-flash' });
         expect(Object.values(RETIRED_MODELS).every((id) => !(id in RETIRED_MODELS))).toBe(true);
+    });
+
+    it('moves gpt-4o and Gemini 4 Argon to the successor their own provider names, on that provider only', () => {
+        expect(retireChoice('openai', 'gpt-4o')).toEqual({ provider: 'openai', model: 'gpt-6-luna' });
+        expect(retireChoice('openai', 'gpt-4o-mini')).toEqual({ provider: 'openai', model: 'gpt-6-luna' });
+        expect(retireChoice('google', 'gemini-4-argon')).toEqual({ provider: 'google', model: 'gemini-4-carbon' });
+        expect(retireChoice('google', 'models/gemini-4-argon')).toEqual({ provider: 'google', model: 'gemini-4-carbon' });
+        // A proxy or an endpoint the user added may still serve the old id.
+        expect(retireChoice('custom:ep-1', 'gpt-4o')).toEqual({ provider: 'custom:ep-1', model: 'gpt-4o' });
+        expect(retireChoice('openrouter', 'gemini-4-argon')).toEqual({ provider: 'openrouter', model: 'gemini-4-argon' });
+        for (const [provider, map] of Object.entries(RETIRED_BY_PROVIDER)) {
+            for (const successor of Object.values(map)) {
+                expect((PROVIDER_PRESETS as Record<string, { models: readonly string[] }>)[provider].models).toContain(successor);
+            }
+        }
+    });
+
+    it('keeps the old id where the preset points at another address, which may still serve it', () => {
+        prefs.providerOverrides = JSON.stringify({ openai: { baseUrl: 'https://relay.example.com/v1' }, google: { baseUrl: 'http://127.0.0.1:9000/v1beta/openai/' } });
+        expect(retireChoice('openai', 'gpt-4o')).toEqual({ provider: 'openai', model: 'gpt-4o' });
+        expect(retireChoice('google', 'gemini-4-argon')).toEqual({ provider: 'google', model: 'gemini-4-argon' });
+        // The provider's own address, typed in by hand, is not another address.
+        prefs.providerOverrides = JSON.stringify({ openai: { baseUrl: 'https://api.openai.com/v1/' } });
+        expect(retireChoice('openai', 'gpt-4o')).toEqual({ provider: 'openai', model: 'gpt-6-luna' });
+        // Nor is another provider's address.
+        prefs.providerOverrides = JSON.stringify({ deepseek: { baseUrl: 'https://relay.example.com/v1' } });
+        expect(retireChoice('openai', 'gpt-4o-mini')).toEqual({ provider: 'openai', model: 'gpt-6-luna' });
+        // The global address older versions kept counts until it is moved onto the preset.
+        delete prefs.providerOverrides;
+        prefs.llmBaseUrl = 'https://legacy.example.com/v1';
+        expect(retireChoice('openai', 'gpt-4o-mini')).toEqual({ provider: 'openai', model: 'gpt-4o-mini' });
+    });
+
+    it('keeps the old id where the user lists it in their own catalogue for the preset', () => {
+        prefs.providerOverrides = JSON.stringify({ openai: { models: [{ id: 'gpt-4o' }, { id: 'gpt-6-luna' }] } });
+        expect(retireChoice('openai', 'gpt-4o')).toEqual({ provider: 'openai', model: 'gpt-4o' });
+        expect(retireChoice('openai', 'gpt-4o-mini')).toEqual({ provider: 'openai', model: 'gpt-6-luna' });
+        prefs.providerOverrides = '{not json';
+        expect(retireChoice('openai', 'gpt-4o')).toEqual({ provider: 'openai', model: 'gpt-6-luna' });
+    });
+
+    it('runs a stored gpt-4o against a relay under its own name', () => {
+        Object.assign(prefs, {
+            llmProvider: 'openai',
+            llmModel: 'gpt-4o',
+            llmKeyOpenai: 'k',
+            providerOverrides: JSON.stringify({ openai: { baseUrl: 'https://relay.example.com/v1' } }),
+        });
+        const relay = buildAgentFromPrefs(vi.fn() as any);
+        expect(relay.ok && (relay.provider as any).model).toBe('gpt-4o');
+        delete prefs.providerOverrides;
+        const direct = buildAgentFromPrefs(vi.fn() as any);
+        expect(direct.ok && (direct.provider as any).model).toBe('gpt-6-luna');
     });
 
     it('leaves an id alone on a provider that still serves it', () => {

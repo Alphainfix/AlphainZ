@@ -77,7 +77,7 @@ describe('vision flag on preset-derived models', () => {
         const { localModelsFromPrefs } = await import('../../../react/atoms/models');
         const byId = new Map(localModelsFromPrefs().map((m) => [m.id, m]));
         expect(byId.get('local-openrouter::z-ai/glm-5.3-flash')?.supports_vision).toBe(true);
-        expect(byId.get('local-openrouter::deepseek/deepseek-v4.1-flash')?.supports_vision).toBe(true);
+        expect(byId.get('local-openrouter::deepseek/deepseek-v4.1-flash-1214')?.supports_vision).toBe(true);
         // DeepSeek's one model reads images; Ollama's local models are declared text-only.
         expect(byId.get('local-deepseek::deepseek-flash')?.supports_vision).toBe(true);
         prefs.ollamaModels = JSON.stringify(['qwen2.5:7b']);

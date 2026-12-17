@@ -51,7 +51,6 @@ describe('reasoningEffortBody', () => {
 
     it('sends nothing to a model with no reasoning setting at all', () => {
         prefs.reasoningEffort = 'high';
-        expect(reasoningEffortBody('openai')).toEqual({});
         expect(reasoningEffortBody('openai', 'gpt-4o-mini')).toEqual({});
         expect(reasoningEffortBody('ollama')).toEqual({});
     });
@@ -172,7 +171,7 @@ describe('the OpenRouter preset', () => {
         // against $0.00101552 at DeepSeek's own off-peak price and $0.00203104
         // at its peak price — 68% and 84% cheaper. Unit prices $0.073/M in and
         // $0.146/M out, with no peak/off-peak swing at all.
-        expect(PROVIDER_PRESETS.openrouter.models).toContain('deepseek/deepseek-v4.1-flash');
+        expect(PROVIDER_PRESETS.openrouter.models).toContain('deepseek/deepseek-v4.1-flash-1214');
     });
 
     it('lets both OpenRouter models read figures, and keeps the exception list for a text-only one', () => {

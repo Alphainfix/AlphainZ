@@ -4,6 +4,7 @@ import {
     ToolCallAssembler,
     parseSseStream,
     parseToolArguments,
+    replayableArguments,
     splitSseLines,
     type StreamEvent,
 } from '@beaver/agent-llm/sse';
@@ -176,6 +177,90 @@ describe('ToolCallAssembler', () => {
     });
 });
 
+describe('ToolCallAssembler / fragments without an index', () => {
+    it('keeps whole calls with different ids apart, in arrival order', () => {
+        const a = new ToolCallAssembler();
+        a.ingest({ id: 'c1', name: 'read_document', argumentsDelta: '{"attachment_id":"u-A"}' });
+        a.ingest({ id: 'c2', name: 'get_metadata', argumentsDelta: '{"item_id":"u-B"}' });
+        expect(a.finalize()).toEqual([
+            { index: 0, id: 'c1', name: 'read_document', argumentsJson: '{"attachment_id":"u-A"}' },
+            { index: 1, id: 'c2', name: 'get_metadata', argumentsJson: '{"item_id":"u-B"}' },
+        ]);
+    });
+
+    it('announces each call under its own index and id', () => {
+        const a = new ToolCallAssembler();
+        const first = a.ingest({ id: 'c1', name: 'read_document', argumentsDelta: '{}' });
+        const second = a.ingest({ id: 'c2', name: 'read_document', argumentsDelta: '{}' });
+        expect(first.filter((e) => e.type === 'tool_call_start')).toEqual([
+            { type: 'tool_call_start', index: 0, id: 'c1', name: 'read_document' },
+        ]);
+        expect(second.filter((e) => e.type === 'tool_call_start')).toEqual([
+            { type: 'tool_call_start', index: 1, id: 'c2', name: 'read_document' },
+        ]);
+    });
+
+    it('continues a call whose later chunks carry neither index nor id', () => {
+        const a = new ToolCallAssembler();
+        a.ingest({ id: 'c1', name: 'search' });
+        a.ingest({ argumentsDelta: '{"query":' });
+        a.ingest({ argumentsDelta: '"bees"}' });
+        a.ingest({ id: 'c2', name: 'read' });
+        a.ingest({ argumentsDelta: '{"page":3}' });
+        expect(a.finalize().map((c) => [c.id, c.name, c.argumentsJson])).toEqual([
+            ['c1', 'search', '{"query":"bees"}'],
+            ['c2', 'read', '{"page":3}'],
+        ]);
+    });
+
+    it('finds a call again by the id repeated on its chunks', () => {
+        const a = new ToolCallAssembler();
+        a.ingest({ id: 'c1', name: 'search', argumentsDelta: '{"q":' });
+        a.ingest({ id: 'c2', name: 'read', argumentsDelta: '{"p":' });
+        a.ingest({ id: 'c1', argumentsDelta: '1}' });
+        a.ingest({ id: 'c2', argumentsDelta: '2}' });
+        expect(a.finalize().map((c) => [c.name, c.argumentsJson])).toEqual([
+            ['search', '{"q":1}'],
+            ['read', '{"p":2}'],
+        ]);
+    });
+
+    it('takes an id that arrives after the name into the same call', () => {
+        const a = new ToolCallAssembler();
+        expect(a.ingest({ name: 'search' })).toEqual([]);
+        expect(a.ingest({ id: 'c9' })).toEqual([
+            { type: 'tool_call_start', index: 0, id: 'c9', name: 'search' },
+        ]);
+        a.ingest({ argumentsDelta: '{}' });
+        expect(a.finalize()).toEqual([{ index: 0, id: 'c9', name: 'search', argumentsJson: '{}' }]);
+    });
+
+    it('starts a new call when a name follows complete arguments, even without ids', () => {
+        const a = new ToolCallAssembler();
+        a.ingest({ name: 'read_document', argumentsDelta: '{"attachment_id":"u-A"}' });
+        a.ingest({ name: 'read_document', argumentsDelta: '{"attachment_id":"u-B"}' });
+        expect(a.finalize().map((c) => c.argumentsJson)).toEqual([
+            '{"attachment_id":"u-A"}',
+            '{"attachment_id":"u-B"}',
+        ]);
+    });
+
+    it('keeps a name repeated on every chunk as one call', () => {
+        const a = new ToolCallAssembler();
+        a.ingest({ name: 'read', argumentsDelta: '{"p":' });
+        a.ingest({ name: 'read', argumentsDelta: '3}' });
+        a.ingest({ name: 'read' });
+        expect(a.finalize().map((c) => [c.name, c.argumentsJson])).toEqual([['read', '{"p":3}']]);
+    });
+
+    it('still joins a name split across chunks', () => {
+        const a = new ToolCallAssembler();
+        a.ingest({ id: 'c1', name: 'item_' });
+        a.ingest({ name: 'search', argumentsDelta: '{}' });
+        expect(a.finalize().map((c) => c.name)).toEqual(['item_search']);
+    });
+});
+
 // ---------------------------------------------------------------------------
 // parseSseStream — OpenAI wire format
 // ---------------------------------------------------------------------------
@@ -294,6 +379,80 @@ describe('parseSseStream / openai', () => {
             oa({}, 'tool_calls'),
         ]);
         expect(doneEvent(events)!.toolCalls.map((c) => c.name)).toEqual(['first', 'second']);
+    });
+
+    it('keeps index-less calls apart when one chunk carries several, with no ids and no arguments', async () => {
+        const events = await collect([
+            oa({
+                tool_calls: [
+                    { function: { name: 'list_collections', arguments: '' } },
+                    { function: { name: 'list_tags', arguments: '' } },
+                    { function: { name: 'list_tags', arguments: '' } },
+                ],
+            }),
+            oa({}, 'tool_calls'),
+        ]);
+        expect(doneEvent(events)!.toolCalls.map((c) => c.name)).toEqual(['list_collections', 'list_tags', 'list_tags']);
+    });
+
+    it('reads a repeated name with only whitespace after complete arguments as the same call', async () => {
+        const events = await collect([
+            oa({ tool_calls: [{ function: { name: 'search', arguments: '{"q":"bees"}' } }] }),
+            oa({ tool_calls: [{ function: { name: 'search', arguments: ' ' } }] }),
+            oa({}, 'tool_calls'),
+        ]);
+        const calls = doneEvent(events)!.toolCalls;
+        expect(calls.map((c) => c.name)).toEqual(['search']);
+        expect(JSON.parse(calls[0].argumentsJson)).toEqual({ q: 'bees' });
+    });
+
+    it('keeps two parallel calls apart when each comes in a chunk of its own without an index', async () => {
+        const events = await collect([
+            oa({ tool_calls: [{ id: 'a', type: 'function', function: { name: 'read_document', arguments: '{"attachment_id":"u-A"}' } }] }),
+            oa({ tool_calls: [{ id: 'b', type: 'function', function: { name: 'get_metadata', arguments: '{"item_id":"u-B"}' } }] }),
+            oa({}, 'stop'),
+        ]);
+        expect(events.filter((e) => e.type === 'tool_call_start')).toEqual([
+            { type: 'tool_call_start', index: 0, id: 'a', name: 'read_document' },
+            { type: 'tool_call_start', index: 1, id: 'b', name: 'get_metadata' },
+        ]);
+        expect(doneEvent(events)).toEqual({
+            type: 'done',
+            stopReason: 'tool_calls',
+            toolCalls: [
+                { index: 0, id: 'a', name: 'read_document', argumentsJson: '{"attachment_id":"u-A"}' },
+                { index: 1, id: 'b', name: 'get_metadata', argumentsJson: '{"item_id":"u-B"}' },
+            ],
+        });
+    });
+
+    it('assembles indexed parallel calls by their index', async () => {
+        // The shape OpenAI and DeepSeek send: an index on every fragment, the
+        // id and name only on a call's first, the calls one after another.
+        const events = await collect([
+            oa({ tool_calls: [{ index: 0, id: 'call_a', type: 'function', function: { name: 'search', arguments: '' } }] }),
+            oa({ tool_calls: [{ index: 0, function: { arguments: '{"q":' } }] }),
+            oa({ tool_calls: [{ index: 0, function: { arguments: '"bees"}' } }] }),
+            oa({ tool_calls: [{ index: 1, id: 'call_b', type: 'function', function: { name: 'read', arguments: '' } }] }),
+            oa({ tool_calls: [{ index: 1, function: { arguments: '{"p":2}' } }] }),
+            oa({}, 'tool_calls'),
+            'data: [DONE]\n\n',
+        ]);
+        expect(events).toEqual([
+            { type: 'tool_call_start', index: 0, id: 'call_a', name: 'search' },
+            { type: 'tool_call_args', index: 0, delta: '{"q":' },
+            { type: 'tool_call_args', index: 0, delta: '"bees"}' },
+            { type: 'tool_call_start', index: 1, id: 'call_b', name: 'read' },
+            { type: 'tool_call_args', index: 1, delta: '{"p":2}' },
+            {
+                type: 'done',
+                stopReason: 'tool_calls',
+                toolCalls: [
+                    { index: 0, id: 'call_a', name: 'search', argumentsJson: '{"q":"bees"}' },
+                    { index: 1, id: 'call_b', name: 'read', argumentsJson: '{"p":2}' },
+                ],
+            },
+        ]);
     });
 
     it('infers tool_calls when the stream ends with no terminal marker', async () => {
@@ -472,5 +631,17 @@ describe('parseSseStream / anthropic', () => {
         );
         expect(events).toHaveLength(1);
         expect((events[0] as any).error.message).toBe('overloaded_error');
+    });
+});
+
+describe('replayableArguments', () => {
+    it('sends back the text that parsed, without the spaces JSON does not allow around it', () => {
+        const wide = '\u3000{"a":1}\u3000';
+        expect(replayableArguments(wide)).toBe('{"a":1}');
+        expect(JSON.parse(replayableArguments(wide))).toEqual({ a: 1 });
+        expect(replayableArguments(' {"a":1}\n')).toBe('{"a":1}');
+        expect(replayableArguments('{"a":1}{"b":2}')).toBe('{}');
+        expect(replayableArguments('[1,2]')).toBe('{}');
+        expect(replayableArguments('')).toBe('{}');
     });
 });

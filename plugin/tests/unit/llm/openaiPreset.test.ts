@@ -44,9 +44,10 @@ describe('OpenAI preset', () => {
     });
 
     it('holds each model to its own output ceiling', () => {
-        // A stored gpt-4o-mini must not be sent the 32k default.
+        // A model with a lower ceiling must not be sent the 32k default.
         expect(presetCapabilities('openai', 'gpt-6-luna').maxOutputTokens).toBe(128_000);
-        expect(presetCapabilities('openai').maxOutputTokens).toBe(16_384);
+        expect(presetCapabilities('openai').maxOutputTokens).toBe(128_000);
+        expect(presetCapabilities('openai', 'gpt-6.2-sol').maxOutputTokens).toBe(128_000);
         expect(presetCapabilities('openai', 'gpt-4o-mini').maxOutputTokens).toBe(16_384);
         expect(presetCapabilities('openai', 'gpt-4.1').maxOutputTokens).toBe(32_768);
         expect(presetCapabilities('openai', 'o3').maxOutputTokens).toBe(100_000);

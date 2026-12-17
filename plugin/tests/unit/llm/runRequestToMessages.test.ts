@@ -321,6 +321,8 @@ describe('buildRunMessages', () => {
         const newCall = flat.find((m) => m.toolCalls?.[0]?.id === 'c-new');
         expect(oldCall.toolCalls[0].argumentsJson.length).toBeLessThan(longArgs.length);
         expect(oldCall.toolCalls[0].argumentsJson).toContain('…[trimmed]');
+        // Still JSON: Gemini refuses a request whose history holds arguments that do not parse.
+        expect(JSON.parse(oldCall.toolCalls[0].argumentsJson)).toEqual({ text: `${'x'.repeat(120)}…[trimmed]` });
         expect(newCall.toolCalls[0].argumentsJson).not.toContain('…[trimmed]');
         const oldResult = flat.find((m) => m.role === 'tool' && m.toolCallId === 'c-old');
         const newResult = flat.find((m) => m.role === 'tool' && m.toolCallId === 'c-new');
@@ -329,6 +331,86 @@ describe('buildRunMessages', () => {
         // Prose is never touched, however old.
         const oldAnswer = flat.find((m) => m.role === 'assistant' && typeof m.content === 'string' && m.content.includes('answer old'));
         expect(oldAnswer.content.length).toBeGreaterThan(500);
+    });
+
+    it('clips old arguments into JSON that still parses, whatever their shape', () => {
+        const runWithArgs = (id: string, args: unknown): RunLike => ({
+            id,
+            status: 'completed',
+            user_prompt: { content: `q-${id}` },
+            model_messages: [
+                { kind: 'response', parts: [{ part_kind: 'tool-call', tool_name: 'tool', tool_call_id: `c-${id}`, args: args as any }] },
+                { kind: 'request', parts: [{ part_kind: 'tool-return', tool_name: 'tool', tool_call_id: `c-${id}`, content: 'ok' }] },
+                { kind: 'response', parts: [{ part_kind: 'text', content: `answer ${id}` }] },
+            ],
+        });
+        const ids = Array.from({ length: 40 }, (_, i) => `u-ITEM${String(i).padStart(4, '0')}`);
+        const wide = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`field_${i}`, `value ${i}`]));
+        const unparsed = `{"content":"${'z'.repeat(500)}`;
+        const messages = buildRunMessages({
+            priorRuns: [
+                runWithArgs('list', { item_ids: ids, note: 'n'.repeat(400) }),
+                runWithArgs('wide', wide),
+                runWithArgs('raw', unparsed),
+                runWithArgs('recent1', { q: 'a' }),
+                runWithArgs('recent2', { q: 'b' }),
+            ],
+            prompt: { content: 'now' },
+            systemPrompt: 'sys',
+            keepToolDetailRuns: 2,
+        }) as any[];
+        const argsOf = (id: string) => messages.find((m) => m.toolCalls?.[0]?.id === `c-${id}`).toolCalls[0].argumentsJson;
+
+        const list = JSON.parse(argsOf('list'));
+        expect(list.item_ids).toEqual([...ids.slice(0, 8), '…[32 more trimmed]']);
+        expect(list.note).toBe(`${'n'.repeat(120)}…[trimmed]`);
+
+        const wideArgs = JSON.parse(argsOf('wide'));
+        expect(Object.keys(wideArgs)).toEqual(['trimmed']);
+        expect(wideArgs.trimmed.startsWith('{"field_0":"value 0"')).toBe(true);
+
+        expect(JSON.parse(argsOf('raw'))).toEqual({ trimmed: `${unparsed.slice(0, 300)}…[trimmed]` });
+    });
+
+    it('never cuts a character that takes two code units in half', () => {
+        // A mathematical letter, as PDFs often carry, straddling every cut point.
+        const psi = '\u{1D713}';
+        const run = (id: string, args: unknown, result: string): RunLike => ({
+            id,
+            status: 'completed',
+            user_prompt: { content: `q-${id}` },
+            model_messages: [
+                { kind: 'response', parts: [{ part_kind: 'tool-call', tool_name: 'tool', tool_call_id: `c-${id}`, args: args as any }] },
+                { kind: 'request', parts: [{ part_kind: 'tool-return', tool_name: 'tool', tool_call_id: `c-${id}`, content: result }] },
+                { kind: 'response', parts: [{ part_kind: 'text', content: `answer ${id}` }] },
+            ],
+        });
+        const messages = buildRunMessages({
+            priorRuns: [
+                run('obj', { note: `${'n'.repeat(119)}${psi}${'n'.repeat(300)}` }, `${'r'.repeat(199)}${psi}${'r'.repeat(300)}`),
+                run('raw', `{"content":"${'z'.repeat(287)}${psi}${'z'.repeat(300)}`, 'ok'),
+                run('recent1', { q: 'a' }, 'ok'),
+                run('recent2', { q: 'b' }, 'ok'),
+            ],
+            prompt: { content: 'now' },
+            systemPrompt: 'sys',
+            keepToolDetailRuns: 2,
+        }) as any[];
+        const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/;
+        const argsOf = (id: string) => messages.find((m) => m.toolCalls?.[0]?.id === `c-${id}`).toolCalls[0].argumentsJson;
+        const resultOf = (id: string) => messages.find((m) => m.role === 'tool' && m.toolCallId === `c-${id}`)?.content;
+
+        const obj = JSON.parse(argsOf('obj'));
+        expect(obj.note).toBe(`${'n'.repeat(119)}…[trimmed]`);
+        const raw = JSON.parse(argsOf('raw'));
+        expect(raw.trimmed.endsWith(`${'z'.repeat(287)}…[trimmed]`)).toBe(true);
+        for (const text of [argsOf('obj'), argsOf('raw'), obj.note, raw.trimmed]) {
+            expect(loneSurrogate.test(text)).toBe(false);
+            expect(text).not.toMatch(/\\u[dD][89abAB]/);
+        }
+        const result = resultOf('obj');
+        expect(typeof result).toBe('string');
+        expect(result).toBe(`${'r'.repeat(199)}…[trimmed]`);
     });
 
     it('leaves every run intact when clipping is disabled', () => {
