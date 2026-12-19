@@ -44,6 +44,16 @@ describe('buildHighlightAction', () => {
         expect(result.error).toContain('`page`');
     });
 
+    it('refuses a passage with no boxes rather than proposing a highlight that writes nothing', () => {
+        // A heading cited by its label can resolve to its words and no
+        // position; writing it would create nothing and still count as applied.
+        const result = buildHighlightAction([{ ...location(3), boxes: [] }], { text: 'Methods' });
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.error).toContain('no position on the page');
+        expect(result.error).toMatch(/sentence label/);
+    });
+
     it('explains a miss in terms the model can act on', () => {
         const result = buildHighlightAction([], { text: 'a paraphrase' });
         expect(result.ok).toBe(false);
@@ -100,6 +110,23 @@ describe('write tool schemas', () => {
         // Neither is required on its own — the tool refuses only when both are
         // missing, which it can say far better than a schema error can.
         expect(highlight.parameters.required).toEqual(['attachment_id']);
+    });
+
+    it('sends a change to an existing highlight to edit_annotations, not to a second highlight', () => {
+        /*
+         * A model asked to change a highlight's comment must not propose the
+         * same sentence again and leave two highlights on it. Both descriptions
+         * say where a change to an existing one goes, and the highlight's does
+         * not claim that nothing is ever written: under "always apply" it is,
+         * and the status says so.
+         */
+        const highlight = WRITE_TOOL_SCHEMAS.find((t) => t.name === 'create_highlight')!;
+        expect(highlight.description).toMatch(/To change a highlight that already exists/);
+        expect(highlight.description).toMatch(/call `edit_annotations` with its id/);
+        expect(highlight.description).toMatch(/refuses a passage that already has a highlight/);
+        expect(highlight.description).toMatch(/Unless the user has set highlights to apply without asking/);
+        const edit = WRITE_TOOL_SCHEMAS.find((t) => t.name === 'edit_annotations')!;
+        expect(edit.description).toMatch(/a highlight made earlier in this conversation/);
     });
 
     it('offers exactly the tools the executor and undo paths can back', () => {

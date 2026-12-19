@@ -148,6 +148,17 @@ export function modelThinkingTiers(
         ?? presetDefaultTiers(providerId as ProviderPresetId, chosen || undefined);
 }
 
+/** Tiers at which a check found this model does not read images while it read them at others. */
+export function modelBlindTiers(
+    providerId: string,
+    model: string,
+    overrides: ProviderOverrides = readProviderOverrides(),
+): ThinkingTier[] {
+    if (isCustomProviderId(providerId)) return customModel(providerId, model)?.blindTiers ?? [];
+    if (!(providerId in PROVIDER_PRESETS)) return [];
+    return presetModelTuning(providerId, presetModel(providerId, model), overrides)?.blindTiers ?? [];
+}
+
 /** The model's context window in tokens, when the user or the preset knows it. */
 export function modelContextWindow(
     providerId: string,

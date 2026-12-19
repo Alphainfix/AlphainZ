@@ -20,12 +20,16 @@
  * - A model's thinking tiers, context window and output cap are set in its
  *   row: on a built-in card apart from the catalogue, and only where they
  *   differ from the preset; on a hand-added one with the API it speaks.
+ * - A model the user adds is checked at once for the tiers it takes and the
+ *   figures it reads; a saved one only when its Check is pressed. A check
+ *   still running at Save finishes into the saved settings; Cancel stops it.
  */
 import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import pkg from '../../../package.json';
+import { THINKING_TIERS, type ThinkingTier } from '@beaver/agent-llm/thinkingTiers';
 
 const verify = vi.hoisted(() => ({
     chat: vi.fn(),
@@ -34,10 +38,15 @@ vi.mock('@beaver/agent-llm/verifyKey', async (importOriginal) => ({
     ...(await importOriginal<any>()),
     verifyChatProvider: verify.chat,
 }));
-const probe = vi.hoisted(() => ({ fn: vi.fn() }));
-vi.mock('@beaver/agent-llm/visionProbe', async (importOriginal) => ({
+const tiers = vi.hoisted(() => ({ fn: vi.fn() }));
+vi.mock('@beaver/agent-llm/tierCheck', async (importOriginal) => ({
     ...(await importOriginal<any>()),
-    probeVision: probe.fn,
+    checkThinkingTiers: tiers.fn,
+}));
+const list = vi.hoisted(() => ({ fn: vi.fn() }));
+vi.mock('@beaver/agent-llm/listModels', async (importOriginal) => ({
+    ...(await importOriginal<any>()),
+    fetchModelIds: list.fn,
 }));
 const ollama = vi.hoisted(() => ({ status: { running: true, version: '0.12.0', models: [] as string[] } as any }));
 vi.mock('../../../react/utils/ollama', async (importOriginal) => ({
@@ -67,7 +76,8 @@ beforeEach(() => {
     };
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
     verify.chat.mockReset();
-    probe.fn.mockReset();
+    tiers.fn.mockReset();
+    list.fn.mockReset();
     vi.resetModules();
 });
 afterEach(() => {
@@ -115,6 +125,29 @@ const choose = async (select: HTMLElement | null, value: string) => {
 };
 const button = (el: HTMLElement, text: string) =>
     Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
+/** Focus a field, then leave it. */
+const leave = async (input: HTMLElement | null) => {
+    expect(input).not.toBeNull();
+    await act(async () => { input!.focus(); });
+    await act(async () => { input!.blur(); });
+};
+/** Let a finished request's result reach the screen. */
+const settle = async () => {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+};
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => { resolve = done; });
+    return { promise, resolve };
+}
+/** A finished check, from each tier's answer; tiers not named were refused. */
+const checked = (answers: Partial<Record<ThinkingTier, 'sees' | 'blind'>>) => ({
+    checkedAt: 0,
+    tiers: THINKING_TIERS.map((tier) => {
+        const answer = answers[tier];
+        return answer ? { tier, answer: 'taken', sees: answer === 'sees' } : { tier, answer: 'refused' };
+    }),
+});
 
 describe('the key on a built-in card', () => {
     it('is kept when Save is pressed with the field left empty', async () => {
@@ -410,7 +443,7 @@ describe('tuning a model in its row', () => {
     });
 
     it('saves a hand-added endpoint\'s API with each model\'s tuning, and checks the model on that API', async () => {
-        probe.fn.mockResolvedValue({ seesImages: true, checkedAt: 0, detail: '593' });
+        tiers.fn.mockResolvedValue(checked({ low: 'sees', high: 'sees', max: 'blind' }));
         setPrefs({ customEndpoints: JSON.stringify([{
             id: 'ep-g', name: 'Gateway', baseUrl: 'https://gw.example/v1', apiKey: 'k', authStyle: 'x-api-key',
             models: [{ id: 'm1', supportsVision: false, reasoningEffort: false }],
@@ -421,33 +454,151 @@ describe('tuning a model in its row', () => {
         await click($(el, '[aria-label="Show details for m1"]'));
         expect(el.textContent).toContain('None ticked: no thinking setting is sent');
         expect($(el, `[aria-label="Use the preset's values for m1"]`)).toBeNull();
-        await click(box(el, 'm1 takes Low'));
-        await click(box(el, 'm1 takes Max'));
         await type(box(el, 'Context window of m1, in tokens'), '272000');
         await type(box(el, 'Most output one answer from m1 may use, in tokens'), '32000');
-        await click($(el, '[aria-label="Check whether m1 reads figures"]'));
-        expect(probe.fn).toHaveBeenCalledWith(
-            expect.objectContaining({ model: 'm1', wireFormat: 'openai-responses', leastEffort: 'low', authStyle: 'x-api-key' }),
+        await click($(el, '[aria-label="Check which thinking settings m1 takes and whether it reads figures"]'));
+        await settle();
+        expect(tiers.fn).toHaveBeenCalledWith(
+            expect.objectContaining({
+                model: 'm1', baseUrl: 'https://gw.example/v1', wireFormat: 'openai-responses', authStyle: 'x-api-key', label: 'Gateway',
+            }),
             expect.anything(),
+            expect.objectContaining({ signal: expect.anything() }),
         );
+        expect(box(el, 'm1 takes Low').checked).toBe(true);
+        expect(box(el, 'm1 takes High').checked).toBe(true);
+        // Taken, but blind to the picture while other tiers read it: left unticked, and marked.
+        expect(box(el, 'm1 takes Max').checked).toBe(false);
+        expect(el.textContent).toContain('Max · cannot read figures');
+        expect(el.textContent).toContain('Reads figures, except at Max (left unticked).');
         await click($(el, '[aria-label="Save provider"]'));
         const [saved] = JSON.parse(String(pref('customEndpoints')));
         expect(saved.wireFormat).toBe('openai-responses');
         expect(saved.models[0]).toMatchObject({
-            id: 'm1', supportsVision: true, reasoningEffort: true, efforts: ['low', 'max'], contextWindow: 272000, maxTokens: 32000,
+            id: 'm1', supportsVision: true, reasoningEffort: true, efforts: ['low', 'high'], blindTiers: ['max'],
+            contextWindow: 272000, maxTokens: 32000,
         });
     });
 
-    it('checks a hand-added model that takes no tier without a thinking setting', async () => {
-        probe.fn.mockResolvedValue({ seesImages: false, checkedAt: 0, detail: 'NO IMAGE' });
-        setPrefs({ customEndpoints: JSON.stringify([{
-            id: 'ep-g', name: 'Gateway', baseUrl: 'https://gw.example/v1', apiKey: 'k', authStyle: 'bearer',
-            models: [{ id: 'm1', supportsVision: false, reasoningEffort: false }],
-        }]) });
+    it('does not mark a built-in list edited when a Check agrees with the preset about figures', async () => {
+        tiers.fn.mockResolvedValue(checked({ none: 'sees', low: 'sees', medium: 'sees', high: 'sees', max: 'sees' }));
+        setPrefs({ llmKeyDeepseek: 'k' });
+        const { el } = await mount();
+        await click($(el, '[aria-label="Edit DeepSeek"]'));
+        await openRow(el, 'deepseek-flash');
+        await click($(el, '[aria-label="Check which thinking settings deepseek-flash takes and whether it reads figures"]'));
+        await settle();
+        expect(tiers.fn).toHaveBeenCalledWith(
+            expect.objectContaining({ presetId: 'deepseek', model: 'deepseek-flash', apiKey: 'k' }),
+            expect.anything(),
+            expect.anything(),
+        );
+        expect(el.textContent).toContain('Reads figures.');
+        expect(el.textContent).not.toContain('the preset\'s list is replaced');
+        await click($(el, '[aria-label="Save DeepSeek"]'));
+        expect(JSON.parse(String(pref('providerOverrides') ?? '{}')).deepseek).toBeUndefined();
+    });
+});
+
+describe('a model the user adds', () => {
+    const box = (el: HTMLElement, label: string) => $(el, `[aria-label="${label}"]`) as HTMLInputElement;
+    const gateway = () => setPrefs({ customEndpoints: JSON.stringify([{
+        id: 'ep-g', name: 'Gateway', baseUrl: 'https://gw.example/v1', apiKey: 'k', authStyle: 'bearer',
+        models: [{ id: 'm1', supportsVision: false, reasoningEffort: false }],
+    }]) });
+    /** Add an empty row and type a model id into it. */
+    const typeNewModel = async (el: HTMLElement, id: string) => {
+        await click($(el, '[aria-label="Add model"]'));
+        const fields = el.querySelectorAll('[aria-label="Model id"]');
+        const field = fields[fields.length - 1] as HTMLElement;
+        await type(field, id);
+        return field;
+    };
+
+    it('is checked as soon as it is added from the fetched list, its row showing the check', async () => {
+        const pending = deferred<any>();
+        tiers.fn.mockReturnValue(pending.promise);
+        list.fn.mockResolvedValue(['deepseek-flash', 'deepseek-next']);
+        setPrefs({ llmKeyDeepseek: 'k' });
+        const { el } = await mount();
+        await click($(el, '[aria-label="Edit DeepSeek"]'));
+        await click(button(el, 'Custom settings')!);
+        await click($(el, '[aria-label="Fetch available models"]'));
+        await settle();
+        // Fetching the list asks nothing of the models on it.
+        expect(tiers.fn).not.toHaveBeenCalled();
+        await click($(el, '[aria-label="Add deepseek-next to the catalogue"]'));
+        expect(tiers.fn).toHaveBeenCalledWith(
+            expect.objectContaining({ presetId: 'deepseek', model: 'deepseek-next', apiKey: 'k' }),
+            expect.anything(),
+            expect.anything(),
+        );
+        expect(el.textContent).toContain('Checking thinking settings and figures…');
+        await act(async () => { pending.resolve(checked({ none: 'sees', high: 'sees' })); });
+        await settle();
+        expect(el.textContent).not.toContain('Checking thinking settings and figures…');
+        expect(box(el, 'deepseek-next takes Off').checked).toBe(true);
+        expect(box(el, 'deepseek-next takes High').checked).toBe(true);
+        expect(box(el, 'deepseek-next takes Max').checked).toBe(false);
+        await click($(el, '[aria-label="Save DeepSeek"]'));
+        expect(JSON.parse(String(pref('providerOverrides'))).deepseek.tuning['deepseek-next']).toEqual({ efforts: ['none', 'high'] });
+    });
+
+    it('is checked once when its typed id is left, and a saved model is not', async () => {
+        tiers.fn.mockReturnValue(new Promise(() => {}));
+        gateway();
         const { el } = await mount();
         await click($(el, '[aria-label="Edit Gateway"]'));
-        await click($(el, '[aria-label="Show details for m1"]'));
-        await click($(el, '[aria-label="Check whether m1 reads figures"]'));
-        expect(probe.fn).toHaveBeenCalledWith(expect.objectContaining({ wireFormat: 'openai', leastEffort: null }), expect.anything());
+        await leave($(el, '[aria-label="Model id"]'));
+        expect(tiers.fn).not.toHaveBeenCalled();
+        const field = await typeNewModel(el, 'm2');
+        await leave(field);
+        await leave(field);
+        expect(tiers.fn).toHaveBeenCalledTimes(1);
+        expect(tiers.fn.mock.calls[0][0]).toMatchObject({ model: 'm2', baseUrl: 'https://gw.example/v1', wireFormat: 'openai' });
+    });
+
+    it('finishes its check into the saved settings when Save is pressed while it runs', async () => {
+        const pending = deferred<any>();
+        tiers.fn.mockReturnValue(pending.promise);
+        gateway();
+        const { el } = await mount();
+        await click($(el, '[aria-label="Edit Gateway"]'));
+        await leave(await typeNewModel(el, 'm2'));
+        await click($(el, '[aria-label="Save provider"]'));
+        expect(JSON.parse(String(pref('customEndpoints')))[0].models.find((m: any) => m.id === 'm2').efforts).toEqual([]);
+        await act(async () => { pending.resolve(checked({ low: 'sees', high: 'sees' })); });
+        await settle();
+        expect(JSON.parse(String(pref('customEndpoints')))[0].models.find((m: any) => m.id === 'm2')).toMatchObject({
+            efforts: ['low', 'high'], reasoningEffort: true, supportsVision: true,
+        });
+    });
+
+    it('has its check stopped by Cancel', async () => {
+        const pending = deferred<any>();
+        tiers.fn.mockReturnValue(pending.promise);
+        gateway();
+        const { el } = await mount();
+        await click($(el, '[aria-label="Edit Gateway"]'));
+        await leave(await typeNewModel(el, 'm2'));
+        const { signal } = tiers.fn.mock.calls[0][2];
+        expect(signal.aborted).toBe(false);
+        await click($(el, '[aria-label="Cancel editing provider"]'));
+        expect(signal.aborted).toBe(true);
+        await act(async () => { pending.resolve(checked({ low: 'sees' })); });
+        await settle();
+        expect(JSON.parse(String(pref('customEndpoints')))[0].models).toHaveLength(1);
+    });
+
+    it('has its check stopped when its row is removed', async () => {
+        tiers.fn.mockReturnValue(new Promise(() => {}));
+        gateway();
+        const { el } = await mount();
+        await click($(el, '[aria-label="Edit Gateway"]'));
+        await leave(await typeNewModel(el, 'm2'));
+        const { signal } = tiers.fn.mock.calls[0][2];
+        await click($(el, '[aria-label="Remove model m2"]'));
+        expect(signal.aborted).toBe(true);
+        expect(el.textContent).not.toContain('Checking thinking settings and figures…');
     });
 });

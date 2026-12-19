@@ -68,7 +68,37 @@ describe('the index', () => {
         // only answer for a heading, which the splitter gives no sentences.
         const index = buildLocatorIndex(DOC);
         expect(index.get('p1')?.text).toBe('The first sentence. The second sentence.');
-        expect(index.get('heading1')?.text).toBe('## Introduction');
+        // Without the markdown marker: the page says "Introduction", and a
+        // highlight carries the page's words.
+        expect(index.get('heading1')?.text).toBe('Introduction');
+    });
+
+    it('gives a heading its own rect, since it has no sentences to take boxes from', () => {
+        // Without one, a heading would resolve to no boxes, its highlight
+        // would be written as nothing, and the card would say applied.
+        const doc = {
+            pages: [page(0, [
+                { id: 'heading2', kind: 'section_header', text: '### Results', bbox: [72, 90, 260, 104] },
+                { id: 'heading3', kind: 'section_header', text: '## Methods' },
+            ])],
+        };
+        const index = buildLocatorIndex(doc);
+        expect(index.get('heading2')).toMatchObject({ text: 'Results', boxes: [[72, 90, 260, 104]] });
+        // No rect either: no boxes, which the highlight tool refuses rather than writing nothing.
+        expect(index.get('heading3')).toMatchObject({ text: 'Methods', boxes: [] });
+    });
+
+    it('keeps a paragraph on its sentences\' boxes even when it has a rect of its own', () => {
+        const doc = {
+            pages: [page(0, [{
+                id: 'p9',
+                kind: 'text',
+                text: 'One. Two.',
+                bbox: [10, 20, 400, 46],
+                sentences: [sentence('s9', 'One.', [[10, 20, 60, 32]]), sentence('s10', 'Two.', [[10, 34, 50, 46]])],
+            }])],
+        };
+        expect(buildLocatorIndex(doc).get('p9')?.boxes).toEqual([[10, 20, 60, 32], [10, 34, 50, 46]]);
     });
 
     it('gives a paragraph its sentences\' boxes, not its own rect', () => {

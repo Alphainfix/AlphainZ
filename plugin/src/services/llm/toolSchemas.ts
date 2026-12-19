@@ -68,6 +68,17 @@ export function parseCompositeItemId(
     };
 }
 
+/**
+ * The key in `ext-<KEY>`, the id of a file the user attached from their
+ * computer (a pasted screenshot, a PDF dragged in). It is not a library item:
+ * the executors serve it from their external-file store by this key. Null for
+ * anything else, library ids included.
+ */
+export function parseExternalFileId(id: string): string | null {
+    const match = /^ext-([A-Z0-9]+)$/.exec(String(id).trim());
+    return match ? match[1] : null;
+}
+
 // ---------------------------------------------------------------------------
 // Specs
 // ---------------------------------------------------------------------------
@@ -426,15 +437,18 @@ export const TOOL_SPECS: ToolSpec[] = [
         defaults: { mode: 'structured', timeout_seconds: 90 },
         transformArgs: (args) => {
             const { attachment_id, pages, ...rest } = args;
+            // `pages` is not a wire field: the extractor always processes the
+            // whole document (and caches it), so a page selection is applied when
+            // the result is shaped. Dropping it here keeps the request valid.
+            // A file attached from disk goes through the same request, by key.
+            const external = parseExternalFileId(String(attachment_id ?? ''));
+            if (external) return { ...rest, external_file_key: external };
             const reference = parseCompositeItemId(String(attachment_id ?? ''));
             if (!reference) {
                 throw new Error(
                     `attachment_id "${attachment_id}" is not a valid id — expected the form "u-ABCD1234" from a search result.`,
                 );
             }
-            // `pages` is not a wire field: the extractor always processes the
-            // whole document (and caches it), so a page selection is applied when
-            // the result is shaped. Dropping it here keeps the request valid.
             return { ...rest, attachment: reference };
         },
         schema: {
@@ -466,6 +480,12 @@ export const TOOL_SPECS: ToolSpec[] = [
         defaults: { max_hits_per_page: 5, timeout_seconds: 60 },
         transformArgs: (args) => {
             const { attachment_id, ...rest } = args;
+            if (parseExternalFileId(String(attachment_id ?? ''))) {
+                throw new Error(
+                    `search_in_document searches PDFs in the library only, and "${attachment_id}" is a file `
+                    + 'the user attached from their computer. Read it with read_document instead.',
+                );
+            }
             const reference = parseCompositeItemId(String(attachment_id ?? ''));
             if (!reference) {
                 throw new Error(

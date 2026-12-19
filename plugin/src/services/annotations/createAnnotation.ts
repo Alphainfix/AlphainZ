@@ -13,6 +13,7 @@ import {
     resolveBeaverAnnotationColor,
 } from "../../constants/annotations";
 import { markBeaverAnnotationWrite } from "./beaverAnnotationRegistry";
+import { refuseHighlightOnHighlight } from "./existingHighlights";
 import {
     displayBoxToZoteroRect,
     sourceBboxesToZoteroRects,
@@ -481,10 +482,15 @@ export function buildDomPlacement(
 
 /**
  * Create a headless Zotero PDF highlight annotation from cached geometry.
+ *
+ * Refuses, with `HighlightExistsError`, a passage that already has a highlight
+ * (see `existingHighlights.ts`). `allowOnExistingHighlight` lifts that for the
+ * development endpoint, whose tests stack annotations on one box on purpose.
  */
 export async function createHighlightAnnotation(
     attachment: Zotero.Item,
     input: CreateHighlightInput,
+    options: { allowOnExistingHighlight?: boolean } = {},
 ): Promise<ZoteroItemReference> {
     if (!attachment.isPDFAttachment()) {
         throw new Error("createHighlightAnnotation: attachment is not a PDF");
@@ -494,6 +500,15 @@ export async function createHighlightAnnotation(
         attachment,
         input.pageIndex,
     );
+    const placement = buildHighlightPlacement(input, geometry);
+    // One passage, one highlight: a second one on top hides the first.
+    if (!options.allowOnExistingHighlight) {
+        await refuseHighlightOnHighlight(attachment, {
+            pageIndex: input.pageIndex,
+            text: input.text ?? "",
+            rects: convertHighlightBoxesToRects(input.boxes, geometry),
+        });
+    }
 
     const item = new Zotero.Item("annotation");
     item.libraryID = attachment.libraryID;
@@ -501,10 +516,32 @@ export async function createHighlightAnnotation(
     item.annotationType = "highlight";
     item.annotationComment = input.comment ?? "";
     item.annotationColor = resolveBeaverAnnotationColor(input.color);
-    applyAnnotationPlacement(item, buildHighlightPlacement(input, geometry));
+    applyAnnotationPlacement(item, placement);
     await saveBeaverAnnotation(item, input.tags);
 
     return createdAnnotationReference(attachment, item);
+}
+
+/**
+ * Where a PDF highlight over these boxes would sit, in the frame Zotero stores
+ * annotations in. Null when the page's geometry cannot be read, which leaves a
+ * caller comparing positions to fall back on text.
+ */
+export async function highlightRectsFor(
+    attachment: Zotero.Item,
+    pageIndex: number,
+    boxes: Array<Omit<BoundingBox, "coord_origin"> & { coord_origin?: CoordOrigin }>,
+): Promise<number[][] | null> {
+    try {
+        const rects = convertHighlightBoxesToRects(
+            // A box that does not say is top-left, as the extraction gives it.
+            boxes.map((box) => ({ ...box, coord_origin: box.coord_origin ?? CoordOrigin.TOPLEFT })),
+            await getPageGeometryForAttachment(attachment, pageIndex),
+        );
+        return rects.length > 0 ? rects : null;
+    } catch {
+        return null;
+    }
 }
 
 /**

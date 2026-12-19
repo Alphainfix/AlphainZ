@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import pkg from '../../../package.json';
-import { adoptLegacyPreferences, type PrefBranchLike } from '../../../src/utils/legacyPrefs';
+import { adoptLegacyPreferences, retireLegacyAnnotationAuthor, type PrefBranchLike } from '../../../src/utils/legacyPrefs';
 
 const PREFIX = pkg.config.prefsPrefix;
 
@@ -88,5 +88,34 @@ describe('adoptLegacyPreferences', () => {
         adoptLegacyPreferences(broken, PREFIX, (m) => logs.push(m));
         expect(logs[0]).toContain('skipped');
         expect(`${PREFIX}.legacyPrefsAdopted` in values).toBe(false);
+    });
+});
+
+describe('retireLegacyAnnotationAuthor', () => {
+    const KEY = `${PREFIX}.annotationAuthorName`;
+
+    beforeEach(() => {
+        ((Zotero as any).Prefs.clear as any)?.mockImplementation?.((key: string) => { delete values[key]; });
+    });
+
+    it('clears a stored former default, so the preferences say what is in effect', () => {
+        for (const leftover of ['Beaver', 'AlphainReader', ' Beaver ']) {
+            values[KEY] = leftover;
+            const logged: string[] = [];
+            expect(retireLegacyAnnotationAuthor((message) => logged.push(message))).toBe(true);
+            expect(values).not.toHaveProperty(KEY);
+            expect(logged.join('')).toContain('cleared the former default');
+        }
+    });
+
+    it('leaves a name of the user\'s own, an empty name, and an unset one alone', () => {
+        values[KEY] = 'Research Assistant';
+        expect(retireLegacyAnnotationAuthor()).toBe(false);
+        expect(values[KEY]).toBe('Research Assistant');
+        values[KEY] = '';
+        expect(retireLegacyAnnotationAuthor()).toBe(false);
+        expect(values[KEY]).toBe('');
+        delete values[KEY];
+        expect(retireLegacyAnnotationAuthor()).toBe(false);
     });
 });

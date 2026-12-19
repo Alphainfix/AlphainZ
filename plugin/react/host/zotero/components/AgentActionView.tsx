@@ -71,7 +71,8 @@ import {
     getToolGroupRunApprovalLabel,
     getToolGroupRunApprovalScope,
 } from '../../../atoms/runApprovalPolicy';
-import { t } from '../../../../src/utils/i18n';
+import { msg, t } from '../../../../src/utils/i18n';
+import { WITHDRAWN_PROPOSAL_NOTE } from '../../../../src/services/llm/actionOutcomes';
 
 export { STATUS_CONFIGS, getOverallStatus } from './agentActionViewHelpers';
 export type { ActionStatus } from './agentActionViewHelpers';
@@ -343,9 +344,14 @@ export const AgentActionView: React.FC<AgentActionViewProps> = ({
     const isConfirmAction = isConfirmExtraction || isConfirmExternalSearch;
     const hasNoActionData = !action && !pendingApproval && !isStreaming;
     const baseConfig = STATUS_CONFIGS[status];
+    // Withdrawn because a later proposal for the same passage took its place:
+    // the user did not say no, so the card does not say they did.
+    const replaced = status === 'rejected' && !isMultiAction && action?.error_message === WITHDRAWN_PROPOSAL_NOTE;
     const config = (isConfirmAction && status !== 'awaiting')
         ? { ...baseConfig, showApply: false, showReject: false, showUndo: false, showRetry: false }
-        : baseConfig;
+        : replaced
+            ? { ...baseConfig, label: msg('Replaced by a later proposal') }
+            : baseConfig;
 
     // The card's own Apply and Reject answer everything it is waiting on: for
     // several papers, all of them — the rows below carry each paper's own.

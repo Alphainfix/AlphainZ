@@ -165,6 +165,19 @@ describe("Beaver annotation authorship", () => {
       expect(constructedItems[0].annotationAuthorName).toBe("Research Assistant");
     });
 
+    it("signs with today's name when the stored value is a former default", async () => {
+      // The setting has no field in the preferences, so a stored "Beaver" is
+      // Beaver's old default, not a choice; carried by the settings sync, it
+      // would sign new highlights "Beaver" on every computer.
+      for (const leftover of ["Beaver", " AlphainReader "]) {
+        prefs[PREF_KEY] = leftover;
+        expect(getBeaverAnnotationAuthorName()).toBe(BEAVER_ANNOTATION_AUTHOR);
+      }
+      prefs[PREF_KEY] = "Beaver";
+      await createHighlight();
+      expect(constructedItems[0].annotationAuthorName).toBe("AlphainZ");
+    });
+
     it("leaves the author empty when the preference is cleared", async () => {
       prefs[PREF_KEY] = "";
       await createHighlight();
@@ -246,6 +259,14 @@ describe("Beaver annotation authorship", () => {
     it("matches the configured author name", () => {
       prefs[PREF_KEY] = "Research Assistant";
       expect(isBeaverAuthoredAnnotation("Research Assistant")).toBe(true);
+    });
+
+    it('recognises highlights signed "Beaver" as the assistant\'s', () => {
+      // Signed so while the stored default was still Beaver's; once that reads
+      // as today's name, only this list keeps them the assistant's.
+      expect(isBeaverAuthoredAnnotation("Beaver")).toBe(true);
+      prefs[PREF_KEY] = "Beaver";
+      expect(isBeaverAuthoredAnnotation("Beaver")).toBe(true);
     });
 
     it("ignores annotations with no author", () => {

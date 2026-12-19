@@ -11,7 +11,7 @@ import {
 } from '../../../atoms/models';
 import type { ModelConfig } from '../../../atoms/models';
 import { getPref, setPref } from '../../../../src/utils/prefs';
-import { modelThinkingTiers } from '@beaver/agent-llm/modelTuning';
+import { modelBlindTiers, modelThinkingTiers } from '@beaver/agent-llm/modelTuning';
 import { THINKING_TIER_NAMES, nearestTier } from '@beaver/agent-llm/thinkingTiers';
 import {
     PROVIDER_PRESETS,
@@ -174,6 +174,11 @@ const ModelSelectionButton: React.FC<{
         // The list is the signal that a model's tuning changed.
         [selectedModel?.provider, selectedModel?.snapshot, availableModels],
     );
+    // Tiers at which a Check found the model blind to pictures; ticked again by hand, they say so.
+    const blindTiers = useMemo(
+        () => (selectedModel ? modelBlindTiers(String(selectedModel.provider), selectedModel.snapshot ?? '') : []),
+        [selectedModel?.provider, selectedModel?.snapshot, availableModels],
+    );
     const supportsEffort = effortTiers.length > 0;
     const shownEffort = nearestTier(currentEffort, effortTiers) ?? currentEffort;
 
@@ -254,8 +259,9 @@ const ModelSelectionButton: React.FC<{
         if (view === 'thinking') {
             items.push(backRow(t('Thinking')));
             for (const effort of effortTiers) {
+                const name = t(EFFORT_LABELS[effort] ?? effort);
                 items.push({
-                    label: t(EFFORT_LABELS[effort] ?? effort),
+                    label: blindTiers.includes(effort) ? t('{tier} · cannot read figures', { tier: name }) : name,
                     role: 'menuitemradio',
                     ariaChecked: shownEffort === effort,
                     onClick: () => {
@@ -304,6 +310,7 @@ const ModelSelectionButton: React.FC<{
         shownEffort,
         supportsEffort,
         effortTiers,
+        blindTiers,
     ]);
 
     /**

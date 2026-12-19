@@ -211,6 +211,29 @@ describe('applySettingsExport', () => {
         expect(applySettingsExport(parseSettingsExport(fresh)!)!.changed).toEqual([]);
     });
 
+    it('reads a former default author name as today\'s: "Beaver" arrives as AlphainZ, and is no change here', () => {
+        // The setting has no field, so a stored "Beaver" is Beaver's old
+        // default; carried as it is, it would sign new highlights on every computer.
+        prefs.annotationAuthorName = 'Research Assistant';
+        prefs.settingsSyncStamp = '2026-08-26T00:00:00Z';
+        const old = JSON.stringify(doc({ values: { annotationAuthorName: 'Beaver' } }));
+        expect(applySettingsExport(parseSettingsExport(old)!))
+            .toEqual({ firstContact: false, changed: ['annotationAuthorName'], kept: [] });
+        expect(prefs.annotationAuthorName).toBe('AlphainZ');
+
+        prefs.annotationAuthorName = 'Beaver';
+        prefs.settingsSyncStamp = '2026-08-26T00:00:00Z';
+        const current = JSON.stringify(doc({ values: { annotationAuthorName: 'AlphainZ' } }));
+        expect(applySettingsExport(parseSettingsExport(current)!)!.changed).toEqual([]);
+    });
+
+    it('writes a former default author name as AlphainZ, and a name of the user\'s own as it is', () => {
+        prefs.annotationAuthorName = 'Beaver';
+        expect(buildSettingsExport('2026-08-26T12:00:00Z').values.annotationAuthorName).toBe('AlphainZ');
+        prefs.annotationAuthorName = 'Research Assistant';
+        expect(buildSettingsExport('2026-08-26T12:00:00Z').values.annotationAuthorName).toBe('Research Assistant');
+    });
+
     it('writes the retired "zotero" theme as Fresh, an install default', () => {
         installDefaultBranch();
         prefs.uiTheme = 'zotero';

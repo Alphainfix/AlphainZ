@@ -215,10 +215,22 @@ export const ZH_CN: Readonly<Record<string, string>> = {
     "正在文档中搜索",
   "Searching your library":
     "正在搜索你的文献库",
+  "Searching figures in your library":
+    "正在搜索文献库里的图",
+  "Viewing an image":
+    "查看图片",
   "Searching the literature":
     "正在检索文献",
+  "Looking up a paper":
+    "正在查找论文",
+  "Finding papers that cite it":
+    "正在查找引用它的论文",
+  "Reading its reference list":
+    "正在查看参考文献",
   "Proposing a highlight":
     "建议高亮",
+  "Proposing a sticky note":
+    "建议便笺",
   "Adding papers to your library":
     "正在把论文加入你的文献库",
 
@@ -2669,6 +2681,8 @@ export const ZH_CN: Readonly<Record<string, string>> = {
     "{name} 支持的思考档位",
   "{name} takes {value}":
     "{name} 支持“{value}”",
+  "cannot read figures":
+    "看不了图",
   "None ticked: no thinking setting is sent, and the composer offers none.":
     "都不勾选：不发送任何思考设置，输入框旁也不提供选择。",
   "Context window":
@@ -2729,8 +2743,14 @@ export const ZH_CN: Readonly<Record<string, string>> = {
     "移除这一行",
   "Reads figures":
     "能看图",
-  "Check whether {id} reads figures":
-    "检查 {id} 是否能看图",
+  "Check which thinking settings {id} takes and whether it reads figures":
+    "检查 {id} 支持哪些思考档位、能不能看图",
+  "Asks every thinking setting once, each with a small picture":
+    "每个思考档位各问一次，每次附一张小图",
+  "Checking thinking settings and figures… {done}/{total}":
+    "正在检查思考档位和看图… {done}/{total}",
+  "Stop checking {id}":
+    "停止检查 {id}",
   "Check":
     "检查",
   "In use":
@@ -3259,6 +3279,8 @@ export const ZH_CN: Readonly<Record<string, string>> = {
     "你添加的",
   "{name} · reads figures":
     "{name} · 能看图",
+  "{tier} · cannot read figures":
+    "{tier} · 看不了图",
   "None Selected":
     "未选择",
   "Model (recommended)":
@@ -3647,6 +3669,8 @@ export const ZH_CN: Readonly<Record<string, string>> = {
     "已应用",
   "Rejected":
     "已拒绝",
+  "Replaced by a later proposal":
+    "已被后来的提议替换",
   "Undone":
     "已撤销",
   "Edited":
@@ -4955,6 +4979,32 @@ export const ZH_CN: Readonly<Record<string, string>> = {
     "高",
   "Max":
     "最高",
+
+  // packages/agent-llm/src/tierCheck.ts
+  "Check stopped.":
+    "检查已停止。",
+  "Check stopped: {reason}":
+    "检查停止了：{reason}",
+  "This endpoint takes even a thinking setting that does not exist, so which ones work cannot be told. The ticks are unchanged.":
+    "这个端点连不存在的思考档位也接受，所以分辨不出哪些档位真的有效。勾选保持不变。",
+  "Every thinking setting was refused, so none is sent.":
+    "所有思考档位都被拒绝了，所以不发送思考设置。",
+  "Every thinking setting was refused, and so was a request without one. The ticks are unchanged.":
+    "所有思考档位都被拒绝了，不带思考设置的请求也被拒绝了。勾选保持不变。",
+  "Takes {tiers}.":
+    "支持：{tiers}。",
+  "Refuses {tiers}.":
+    "不支持：{tiers}。",
+  "No answer for {tiers} (busy, rate limited or too slow), so those ticks are unchanged. Check again later.":
+    "{tiers} 没有得到回答（服务器忙、被限流或太慢），这些勾选保持不变。稍后再检查一次。",
+  "Reads figures, except at {tiers} (left unticked).":
+    "能看图，但在 {tiers} 下看不了（已取消勾选）。",
+  "Reads figures.":
+    "能看图。",
+  "Does not read figures.":
+    "看不了图。",
+  "Whether it reads figures could not be told.":
+    "没能判断它能不能看图。",
 
   // packages/agent-llm/src/verifyKey.ts
   "{provider} said: “{detail}”":

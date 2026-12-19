@@ -67,6 +67,8 @@ declare namespace Zotero {
     let __alphainzWrittenAnnotationItems: WeakSet<Zotero.Item> | undefined;
     /** As above, keyed `libraryID:key` with the write timestamp, for reader writes. */
     let __alphainzWrittenAnnotationKeys: Map<string, number> | undefined;
+    /** True while a settings import writes preferences; see settingsSync.ts. Shared across bundles. */
+    let __alphainzApplyingSettingsImport: boolean | undefined;
 
     namespace AlphainZ {
         const pluginVersion: string;

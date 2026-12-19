@@ -16,27 +16,36 @@ vi.mock('../../../src/utils/prefs', () => ({
 }));
 vi.mock('@beaver/agent-core/platform/logger', () => ({ logger: vi.fn() }));
 
-const shown: Array<{ title: string; body: string; name: string }> = [];
+const shown: Array<{ title: string; body: string; name: string; id: string; listener: any }> = [];
 
 beforeEach(() => {
     for (const key of Object.keys(prefs)) delete prefs[key];
     shown.length = 0;
     vi.resetModules();
+    vi.useRealTimers();
 
     (globalThis as any).Components = {
         classes: {
             '@mozilla.org/alerts-service;1': {
                 getService: () => ({
-                    showAlertNotification: (
-                        _icon: string, title: string, body: string,
-                        _clickable: boolean, _cookie: string, _listener: unknown, name: string,
-                    ) => { shown.push({ title, body, name }); },
+                    showAlert: (alert: any, listener: unknown) => {
+                        shown.push({ title: alert.title, body: alert.text, name: alert.name, id: alert.id, listener });
+                    },
                     closeAlert: () => {},
                 }),
             },
+            '@mozilla.org/alert-notification;1': {
+                // Like the engine's, the id is a hash of the name.
+                createInstance: () => ({
+                    init(name: string, _icon: string, title: string, text: string) {
+                        Object.assign(this, { name, title, text, id: `${name.length}0042` });
+                    },
+                }),
+            },
         },
-        interfaces: { nsIAlertsService: {} },
+        interfaces: { nsIAlertsService: {}, nsIAlertNotification: {}, nsIWindowsAlertsService: {} },
     };
+    (Zotero as any).isWin = false;
     // Zotero in the background: the case a notification exists for.
     (Zotero as any).getMainWindow = () => ({ document: { hasFocus: () => false } });
     (Zotero as any).getMainWindows = () => [];
@@ -112,5 +121,132 @@ describe('a run that only reaches done', () => {
         notifyRunComplete();
         notifyRunComplete();
         expect(shown).toHaveLength(2);
+    });
+});
+
+/**
+ * Clicking a notification on Windows.
+ *
+ * Windows hands the click to the engine's notification server, which starts
+ * the browser the engine was built for and waits ten seconds on a pipe for it.
+ * Zotero has no such program: left alone, the click reaches Zotero ten seconds
+ * late and without the right to come to the front, so nothing seems to happen.
+ */
+describe('clicking a notification', () => {
+    /** kernel32 with one call, WaitNamedPipeW, answering from `pipes`. */
+    function fakeCtypes(pipes: Set<string>, calls: string[]) {
+        const type = (name: string) => Object.assign((value: unknown) => value, { ptr: `${name}*` });
+        return {
+            open: () => ({
+                declare: (name: string) => (pipe: string, timeout: number) => {
+                    calls.push(`${name}(${pipe}, ${timeout})`);
+                    return pipes.has(pipe) ? 1 : 0;
+                },
+                close: () => calls.push('close'),
+            }),
+            winapi_abi: 'winapi',
+            int32_t: type('int'),
+            uint32_t: type('DWORD'),
+            char16_t: type('char16_t'),
+        };
+    }
+
+    async function setUp(options: { windows: boolean }) {
+        vi.useFakeTimers();
+        const pipes = new Set<string>();
+        const calls: string[] = [];
+        const importESModule = vi.fn((url: string) => url.includes('AppConstants')
+            ? { AppConstants: { MOZ_APP_NAME: 'firefox' } }
+            : { ctypes: fakeCtypes(pipes, calls) });
+        (globalThis as any).ChromeUtils = { importESModule };
+        const handleWindowsTag = vi.fn(async () => ({ tagWasHandled: true }));
+        (globalThis as any).Components.classes['@mozilla.org/system-alerts-service;1'] = {
+            getService: () => ({ handleWindowsTag }),
+        };
+        (Zotero as any).isWin = options.windows;
+        const focus = vi.fn();
+        const dispatchEvent = vi.fn();
+        (Zotero as any).getMainWindow = () => ({
+            document: { hasFocus: () => false },
+            focus,
+            CustomEvent: class { constructor(public type: string, public init: unknown) {} },
+            __alphainzEventBus: { dispatchEvent },
+        });
+        prefs['enableResponseCompleteNotifications'] = true;
+        const module = await load();
+        return { ...module, pipes, calls, importESModule, handleWindowsTag, focus, dispatchEvent };
+    }
+
+    /** The pipe the server opens once our notification is clicked. */
+    const pipeFor = (id: string) => `\\\\.\\pipe\\firefox${id}`;
+
+    it('on Windows, answers the server as soon as its pipe opens, so the click arrives at once', async () => {
+        const { notifyRunComplete, pipes, calls, handleWindowsTag } = await setUp({ windows: true });
+        notifyRunComplete();
+        const { id } = shown[0];
+
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(handleWindowsTag).not.toHaveBeenCalled();
+        expect(calls.at(-1)).toBe(`WaitNamedPipeW(${pipeFor(id)}, 1)`);
+
+        pipes.add(pipeFor(id));
+        await vi.advanceTimersByTimeAsync(250);
+        expect(handleWindowsTag).toHaveBeenCalledTimes(1);
+        expect(handleWindowsTag).toHaveBeenCalledWith(id);
+
+        // One answer per click, then the watch is over.
+        const seen = calls.length;
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(calls.slice(seen)).toEqual([]);
+        expect(calls.at(-1)).toBe('close');
+    });
+
+    it('a click focuses Zotero and opens the panel, and ends the watch', async () => {
+        const { notifyRunComplete, calls, focus, dispatchEvent } = await setUp({ windows: true });
+        notifyRunComplete();
+        shown[0].listener.observe(null, 'alertclickcallback');
+        expect(focus).toHaveBeenCalledTimes(1);
+        expect(dispatchEvent).toHaveBeenCalledTimes(1);
+        expect(calls).toEqual(['close']);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(calls).toEqual(['close']);
+    });
+
+    it('stops looking once the notification is gone', async () => {
+        const { notifyRunComplete, calls } = await setUp({ windows: true });
+        notifyRunComplete();
+        await vi.advanceTimersByTimeAsync(500);
+        shown[0].listener.observe(null, 'alertfinished');
+        const seen = calls.length;
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(calls.slice(seen)).toEqual([]);
+        expect(calls.at(-1)).toBe('close');
+    });
+
+    it('a newer notification under the same name takes over the watch', async () => {
+        const { notifyRunComplete, calls } = await setUp({ windows: true });
+        notifyRunComplete();
+        notifyRunComplete();
+        expect(calls).toEqual(['close']);
+        await vi.advanceTimersByTimeAsync(250);
+        expect(calls.filter((call) => call.startsWith('WaitNamedPipeW'))).toHaveLength(1);
+    });
+
+    it('a disabled or updated plugin stops looking', async () => {
+        const { notifyRunComplete, calls } = await setUp({ windows: true });
+        notifyRunComplete();
+        // Shutdown drops the plugin's shared store; an update brings a new one.
+        (Zotero as any).__alphainzJotaiStore = undefined;
+        await vi.advanceTimersByTimeAsync(250);
+        expect(calls).toEqual(['close']);
+    });
+
+    it('on other systems, only focuses the window', async () => {
+        const { notifyRunComplete, importESModule, focus, dispatchEvent } = await setUp({ windows: false });
+        notifyRunComplete();
+        shown[0].listener.observe(null, 'alertclickcallback');
+        expect(importESModule).not.toHaveBeenCalled();
+        expect(focus).toHaveBeenCalledTimes(1);
+        expect(dispatchEvent).toHaveBeenCalledTimes(1);
     });
 });

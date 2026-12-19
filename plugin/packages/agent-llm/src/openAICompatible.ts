@@ -1379,7 +1379,14 @@ export function providerFromPreset(
     overrides: Partial<
         Pick<
             ProviderConfig,
-            'model' | 'baseUrl' | 'maxTokens' | 'temperature' | 'extraBody' | 'supportsReasoningEffort' | 'leastReasoningEffort'
+            | 'model'
+            | 'baseUrl'
+            | 'maxTokens'
+            | 'temperature'
+            | 'extraBody'
+            | 'supportsReasoningEffort'
+            | 'leastReasoningEffort'
+            | 'supportsVision'
         >
     > = {},
 ): OpenAICompatibleProvider {
@@ -1414,7 +1421,8 @@ export function providerFromPreset(
             // rather than dropping the field the endpoint requires.
             extraBody: { ...(preset.extraBody ?? {}), ...(overrides.extraBody ?? {}) },
             imagesInToolResults: preset.imagesInToolResults,
-            supportsVision: presetSupportsVision(id, chosenModel),
+            // A capability check sends its picture whatever is on record.
+            supportsVision: overrides.supportsVision ?? presetSupportsVision(id, chosenModel),
             // The model's own list of tiers, when the caller resolved one (the
             // user may have changed it), else what the preset knows.
             ...(overrides.supportsReasoningEffort !== undefined

@@ -22,6 +22,7 @@ import {
     PROBE_VERSION,
     cachedVisionVerdict,
     judgeVisionAnswer,
+    probeVision,
     refreshVisionCapability,
     visionProbeApplies,
 } from '@beaver/agent-llm/visionProbe';
@@ -102,6 +103,27 @@ describe('which models are probed', () => {
     });
 });
 
+describe('probeVision', () => {
+    const target = { baseUrl: 'https://api.example.com/v1', apiKey: 'k', model: 'm1' };
+
+    it('asks a model that takes no "off" at its least tier, with room to think first', async () => {
+        const { fetchImpl, calls } = answering(SEES);
+        const verdict = await probeVision({ ...target, leastEffort: 'low' }, fetchImpl);
+        expect(verdict.seesImages).toBe(true);
+        const body = JSON.parse(calls[0].init.body);
+        expect(body.reasoning_effort).toBe('low');
+        expect(body.max_tokens).toBe(2048);
+    });
+
+    it('sends no thinking setting to a model that takes none', async () => {
+        const { fetchImpl, calls } = answering(SEES);
+        await probeVision({ ...target, leastEffort: null }, fetchImpl);
+        const body = JSON.parse(calls[0].init.body);
+        expect('reasoning_effort' in body).toBe(false);
+        expect(body.max_tokens).toBeLessThanOrEqual(256);
+    });
+});
+
 describe('refreshVisionCapability', () => {
     it('turns the preset\'s answer off when the model cannot see, and on again when it can', async () => {
         const no = answering(BLIND, 200, 40);
@@ -122,7 +144,7 @@ describe('refreshVisionCapability', () => {
         expect(presetSupportsVision('deepseek', 'deepseek-flash')).toBe(true);
     });
 
-    it('sends one small image request with thinking off, and never logs the key', async () => {
+    it('sends one small image request at the least thinking tier, and never logs the key', async () => {
         const { fetchImpl, calls } = answering(SEES);
         await refreshVisionCapability('deepseek', 'deepseek-flash', 'secret-key', fetchImpl);
         expect(calls).toHaveLength(1);
@@ -130,7 +152,8 @@ describe('refreshVisionCapability', () => {
         const body = JSON.parse(calls[0].init.body);
         expect(body.model).toBe('deepseek-flash');
         expect(body.messages[0].content[0].text).not.toContain(PROBE_CODE);
-        expect(body.max_tokens).toBeLessThanOrEqual(64);
+        // Thinking off: room for the number and a little more, as a model may still think a few words.
+        expect(body.max_tokens).toBeLessThanOrEqual(256);
         expect(body.reasoning_effort).toBe('none');
         expect(body.stream).toBe(false);
         const parts = body.messages[0].content;

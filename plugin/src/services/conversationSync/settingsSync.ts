@@ -18,6 +18,7 @@
 import { logger } from '@beaver/agent-core/platform/logger';
 import { getPref, setPref } from '../../utils/prefs';
 import { normalizeTheme } from '../../utils/appearance';
+import { normalizeAnnotationAuthorName } from '../../constants/annotations';
 import { joinList, msg, normalizeUiLanguageSetting, t } from '../../utils/i18n';
 import { isWelcomeWizardComplete } from '../../utils/welcomeWizard';
 import { conversationSyncMode, getConversationBackend, machineId } from './index';
@@ -120,13 +121,15 @@ function installDefaults(): ((key: string) => unknown) | null {
 
 /**
  * A value as this build reads it. The "zotero" theme — Beaver's unthemed look,
- * offered until 0.1.78 — is Fresh. Applied to what arrives, to what is compared
- * and to what is written, so an older computer's theme neither reads as a
- * change here nor travels on.
+ * offered until 0.1.78 — is Fresh, and an annotation author name that was once
+ * the default ("Beaver") is today's. Applied to what arrives, to what is
+ * compared and to what is written, so an older computer's value neither reads
+ * as a change here nor travels on.
  */
 function portableValue(key: string, value: unknown): unknown {
     if (key === 'uiTheme' && typeof value === 'string') return normalizeTheme(value);
     if (key === 'uiLanguage') return normalizeUiLanguageSetting(value);
+    if (key === 'annotationAuthorName' && typeof value === 'string') return normalizeAnnotationAuthorName(value);
     return value;
 }
 
@@ -181,8 +184,20 @@ export function parseSettingsExport(text: string): SettingsExport | null {
     return doc;
 }
 
-/** True while an import is writing prefs, so the export observer stays quiet. */
-let applyingImport = false;
+/*
+ * True while an import is writing prefs, so the export observer stays quiet.
+ * Kept on `Zotero`, not in this module: the observer is started by the
+ * plugin's lifecycle code and the imports run in the React bundle, and each
+ * bundle has its own copy of this module. Zotero calls a preference observer
+ * from inside the write, so the observer reads the flag while it is set.
+ */
+function setApplyingImport(applying: boolean): void {
+    Zotero.__alphainzApplyingSettingsImport = applying;
+}
+
+function applyingImport(): boolean {
+    return Zotero.__alphainzApplyingSettingsImport === true;
+}
 
 /** What applying another computer's document did here. */
 export interface SettingsTaken {
@@ -260,7 +275,7 @@ export function applySettingsExport(doc: SettingsExport): SettingsTaken | null {
     const defaultOf = keepOwn ? installDefaults() : null;
     const taken: SettingsTaken = { firstContact, changed: [], kept: [] };
 
-    applyingImport = true;
+    setApplyingImport(true);
     try {
         for (const key of PORTABLE_SETTINGS_PREFS) {
             if (!(key in doc.values)) continue;
@@ -280,7 +295,7 @@ export function applySettingsExport(doc: SettingsExport): SettingsTaken | null {
         setPref('settingsSyncStamp', doc.exportedAt);
         return taken;
     } finally {
-        applyingImport = false;
+        setApplyingImport(false);
     }
 }
 
@@ -476,7 +491,7 @@ let observerSymbols: any[] = [];
 let exportTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleExport(): void {
-    if (applyingImport) return;               // an import is not an edit
+    if (applyingImport()) return;             // an import is not an edit
     if (conversationSyncMode() === 'off') return;
     if (!isWelcomeWizardComplete()) return;   // the wizard flushes explicitly
     if (exportTimer !== null) clearTimeout(exportTimer);

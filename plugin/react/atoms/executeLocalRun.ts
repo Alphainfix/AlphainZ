@@ -32,11 +32,32 @@ import type { ToolDispatcher } from '@beaver/agent-llm/agentLoop';
 import {
     addAgentActionsAtom,
     addPendingApprovalAtom,
+    answeredApprovalIdsAtom,
     beginProposalOutcomeAtom,
     endProposalOutcomeAtom,
+    inFlightAgentActionIdsAtom,
     removePendingApprovalAtom,
+    threadAgentActionsAtom,
     upsertAgentActionsAtom,
+    type AgentAction,
 } from '../agents/agentActions';
+import {
+    WITHDRAWN_PROPOSAL_NOTE,
+    wholeAnnotationFailure,
+    withActionOutcomes,
+} from '../../src/services/llm/actionOutcomes';
+import {
+    alreadyHighlightedMessage,
+    waitingProposalsOnPassage,
+    type ProposalRecord,
+} from '../../src/services/llm/highlightPassage';
+import { annotationOnPassage } from '../../src/services/annotations/passageMatch';
+import { NOT_A_PASSAGE_MARK, highlightsOnAttachment } from '../../src/services/annotations/existingHighlights';
+import { highlightRectsFor } from '../../src/services/annotations/createAnnotation';
+import {
+    ZOTERO_ANNOTATION_PALETTE_COLORS,
+    isBeaverAuthoredAnnotation,
+} from '../../src/constants/annotations';
 import { addWarningAtom } from './warnings';
 import {
     recordProposedHighlight,
@@ -59,7 +80,7 @@ import {
 import { indexItemAttachmentsAtom } from './fulltextIndex';
 import { figureSearchAvailable, figuresTool, fulltextTool } from './librarySearchTools';
 import { obsidianForQuestion } from '../../src/services/obsidian';
-import { awaitApproval, nextApprovalId } from '../utils/localApprovals';
+import { awaitApproval, nextApprovalId, settleLocalApproval } from '../utils/localApprovals';
 import { awaitAnswer, nextQuestionId, resolveLocalQuestion, type QuestionOutcome } from '../utils/localQuestions';
 import { addPendingQuestionAtom, removePendingQuestionAtom } from '@beaver/agent-core/run-state/pendingQuestions';
 import { notifyUserQuestion } from '../../src/services/systemNotifications';
@@ -97,6 +118,7 @@ import {
 } from '../../src/services/llm/writeTools';
 import {
     libraryRefForLibraryID,
+    modelObjectId,
     parseItemReference,
     resolveItemReference,
     resolveObjectId,
@@ -546,6 +568,26 @@ async function resolveHighlightTarget(
             ? { library_ref: libraryRefForLibraryID(attachment.libraryID) as string }
             : {}),
     };
+}
+
+/** The attachment a highlight targets, or null when it cannot be looked up. */
+async function highlightAttachment(
+    target: { library_id: number; zotero_key: string },
+): Promise<Zotero.Item | null> {
+    try {
+        return (await Zotero.Items.getByLibraryAndKeyAsync(target.library_id, target.zotero_key)) || null;
+    } catch (error) {
+        logger(`create_highlight: could not look up the attachment: ${error}`, 2);
+        return null;
+    }
+}
+
+/** `#ffd400` → `yellow`: a palette colour by the name the tools take, anything else as it is. */
+function paletteName(color: string | null | undefined): string | null {
+    if (!color) return null;
+    const hex = color.toLowerCase();
+    const named = Object.entries(ZOTERO_ANNOTATION_PALETTE_COLORS).find(([, value]) => value.toLowerCase() === hex);
+    return named ? named[0] : color;
 }
 
 /**
@@ -1065,24 +1107,41 @@ function webSearchTool(
  */
 function priorRunsForThread(get: Getter, run: AgentRun): RunLike[] {
     const all = get(allRunsAtom) as AgentRun[];
-    return all
-        .filter(
-            (candidate) =>
-                candidate.id !== run.id &&
-                candidate.thread_id != null &&
-                candidate.thread_id === run.thread_id,
-        )
-        .map((candidate) => ({
-            id: candidate.id,
-            thread_id: candidate.thread_id,
-            status: candidate.status,
-            // The history keeps a failed run's steps, except after a context-window
-            // failure, where replaying its tool results would overflow again.
-            error: candidate.error ? { type: candidate.error.type } : null,
-            user_prompt: candidate.user_prompt as any,
-            model_messages: candidate.model_messages as any,
-        }));
+    const prior = all.filter(
+        (candidate) =>
+            candidate.id !== run.id &&
+            candidate.thread_id != null &&
+            candidate.thread_id === run.thread_id,
+    );
+    /*
+     * An earlier write replays with where it stands now — applied, rejected,
+     * still waiting — and the id of what it made. Its stored result line says
+     * neither, and a proposal is decided after the answer that made it, so
+     * without this an approved highlight reads as one still waiting and gets
+     * proposed a second time instead of edited.
+     */
+    const actionsByRun = new Map<string, AgentAction[]>();
+    for (const action of get(threadAgentActionsAtom) as AgentAction[]) {
+        const list = actionsByRun.get(action.run_id) ?? [];
+        list.push(action);
+        actionsByRun.set(action.run_id, list);
+    }
+    return prior.map((candidate) => ({
+        id: candidate.id,
+        thread_id: candidate.thread_id,
+        status: candidate.status,
+        // The history keeps a failed run's steps, except after a context-window
+        // failure, where replaying its tool results would overflow again.
+        error: candidate.error ? { type: candidate.error.type } : null,
+        user_prompt: candidate.user_prompt as any,
+        model_messages: withActionOutcomes(
+            candidate.model_messages as any[],
+            actionsByRun.get(candidate.id) ?? [],
+        ) as any,
+    }));
 }
+
+export const priorRunsForThreadForTest = (get: Getter, run: AgentRun) => priorRunsForThread(get, run);
 
 /** True when the plugin is configured to run the model locally. */
 export { isAgentConfigured } from '../../src/services/llm/agentConfig';
@@ -1277,6 +1336,24 @@ export function writeTools(
                 reportWriteFailure(actionType, error);
                 recordAction(actionType, actionData, toolcallId, 'error', { errorMessage: error }, supersedes);
                 return { ok: false, error };
+            }
+            /*
+             * Success for the batch, nothing written.
+             *
+             * The annotation executors list failures per item and still answer
+             * success. Counted as applied, a highlight that could not be placed
+             * at all would show a green card, an Undo with nothing to undo, and
+             * a model telling the user it was done.
+             */
+            const nothingWritten = wholeAnnotationFailure(actionType, response?.result_data);
+            if (nothingWritten) {
+                logger(`proposeWrite: ${actionType} wrote nothing: ${nothingWritten}`, 2);
+                reportWriteFailure(actionType, nothingWritten);
+                // Without the result: an errored record that carries one reads
+                // as a failed undo (`hasFailedUndo`), and its Try Again would
+                // undo instead of applying.
+                recordAction(actionType, actionData, toolcallId, 'error', { errorMessage: nothingWritten }, supersedes);
+                return { ok: false, error: nothingWritten };
             }
             recordAction(actionType, actionData, toolcallId, 'applied', {
                 resultData: {
@@ -1560,6 +1637,52 @@ export function writeTools(
         return { actionId };
     };
 
+    /** This conversation's recorded changes: its earlier runs' and this one's. */
+    const conversationActions = (): AgentAction[] => {
+        const runIds = new Set<string>([runId]);
+        for (const run of store.get(allRunsAtom) as AgentRun[]) {
+            if (run.thread_id === threadId) runIds.add(run.id);
+        }
+        return (store.get(threadAgentActionsAtom) as AgentAction[]).filter((action) => runIds.has(action.run_id));
+    };
+
+    /**
+     * Withdraw proposals a later one for the same passage has replaced.
+     *
+     * Two cards for one sentence leave the user to work out which is meant,
+     * and applying both stacks two highlights on it. So once the new one is
+     * proposed, the old one goes — the way a decision would take it: its waiter
+     * is released without writing, and its record says withdrawn, so the
+     * history does not tell the model the user said no.
+     *
+     * Only a proposal still undecided: one whose answer has arrived (its write
+     * may be under way) or that was decided meanwhile is left as it is.
+     *
+     * Returns the ids it withdrew.
+     */
+    const withdrawProposals = (ids: readonly string[]): string[] => {
+        if (ids.length === 0) return [];
+        const inFlight = store.get(inFlightAgentActionIdsAtom);
+        const answered = store.get(answeredApprovalIdsAtom);
+        const current = new Map((store.get(threadAgentActionsAtom) as AgentAction[]).map((action) => [action.id, action]));
+        const now = new Date().toISOString();
+        const withdrawn: AgentAction[] = [];
+        for (const id of ids) {
+            const record = current.get(id);
+            if (!record || record.status !== 'pending' || inFlight.has(id) || answered.has(id)) continue;
+            withdrawn.push({ ...record, status: 'rejected', error_message: WITHDRAWN_PROPOSAL_NOTE, updated_at: now } as AgentAction);
+        }
+        if (withdrawn.length === 0) return [];
+        set(upsertAgentActionsAtom, withdrawn);
+        for (const record of withdrawn) {
+            // Its card goes with the waiter; one with no waiter has no card, but
+            // is taken down anyway rather than left standing over a decided record.
+            if (!settleLocalApproval(record.id)) set(removePendingApprovalAtom, record.id);
+            logger(`create_highlight: withdrew ${record.id}, replaced by a later proposal for the same passage`);
+        }
+        return withdrawn.map((record) => record.id);
+    };
+
     /**
      * Build the action, propose it, and answer the model — the half both routes
      * share.
@@ -1593,7 +1716,46 @@ export function writeTools(
         if (!built.ok) throw new Error(built.error);
 
         const target = await resolveHighlightTarget(reference, attachmentId);
-        const locatedPage = built.item.page_locations[0].page_idx + 1;
+        const location = built.item.page_locations[0];
+        /*
+         * A passage that already has a highlight gets that one changed, not a
+         * second one.
+         *
+         * Asked to change a highlight's comment, a model that proposes the same
+         * sentence again would put a second highlight on it and leave the first
+         * one unchanged. Refused with the existing one's id, its next call is
+         * the `edit_annotations` that was meant.
+         *
+         * Compared by where the highlight would land: a quote of half a
+         * sentence highlights all of it.
+         */
+        const attachment = await highlightAttachment(target);
+        const existing = attachment
+            ? annotationOnPassage(
+                await highlightsOnAttachment(attachment),
+                {
+                    pageIndex: location.page_idx,
+                    text: built.item.text,
+                    rects: await highlightRectsFor(attachment, location.page_idx, location.boxes),
+                },
+                NOT_A_PASSAGE_MARK,
+            )
+            : null;
+        if (existing) {
+            logger(`create_highlight: ${existing.id} already highlights this passage; not proposing another`, 3);
+            throw new Error(alreadyHighlightedMessage(existing, {
+                byAssistant: isBeaverAuthoredAnnotation(existing.authorName),
+                colour: paletteName(existing.color),
+            }));
+        }
+        // Noted now, withdrawn once this one is proposed: if proposing fails,
+        // the earlier proposal is still the one to decide on.
+        const earlier = waitingProposalsOnPassage(conversationActions() as ProposalRecord[], target, {
+            pageIndex: location.page_idx,
+            text: built.item.text,
+            rects: location.boxes.map((box) => [box.l, box.t, box.r, box.b]),
+        });
+        const locatedPage = location.page_idx + 1;
         /*
          * Remembered so the finished answer can be linked to the passage even
          * when the model leaves the tag out — which it does. See
@@ -1610,11 +1772,19 @@ export function writeTools(
             { requested_ref: target, resolved_ref: target, items: [built.item] },
             toolCallId,
         );
+        const replaced = 'failed' in outcome ? [] : withdrawProposals(earlier.map((record) => record.id));
         return {
             page: locatedPage,
             text: built.item.text,
             ...(via ? { placed_by: via } : {}),
             ...(args.color ? { color: String(args.color) } : {}),
+            ...(replaced.length > 0
+                ? {
+                    replaced_earlier_proposal:
+                        'An earlier proposal for this same passage was still waiting on the user; '
+                        + 'it has been withdrawn, so this is the one they decide on.',
+                }
+                : {}),
             ...(quoted && needle !== quoted
                 ? {
                     narrowed_to: needle,

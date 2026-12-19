@@ -73,7 +73,10 @@ export const WRITE_TOOL_SCHEMAS: ToolSchema[] = [
             + 'is the fallback for a passage you did not get from `read_document`, and it has '
             + 'to be quoted character for character. Highlight the specific sentence that '
             + 'matters, not a whole paragraph. ' +
-            "Nothing is written when you call this. Each call returns as soon as the proposal is registered, and the user approves or rejects them together once your answer is finished. So propose every highlight you intend to make, one call each, without waiting on the user between them — and write your summary as what you are proposing, not as what has been added. "
+            "Unless the user has set highlights to apply without asking, nothing is written when you call this: each call returns as soon as the proposal is registered, and the user approves or rejects them together once your answer is finished. The result's `status` says which it was — describe each highlight the way its status does, as proposed or as added. Propose every highlight you intend to make, one call each, without waiting on the user between them. "
+            + 'To change a highlight that already exists — its comment, colour or tags, including '
+            + 'one you made earlier in this conversation — call `edit_annotations` with its id. '
+            + 'This tool refuses a passage that already has a highlight, and names that one. '
             + 'The result hands back a `citation` tag for the passage, on the page it was actually '
             + 'found on. Place it in your answer right after the sentence describing that '
             + 'passage: it is what lets the reader jump straight to it.',
@@ -247,7 +250,8 @@ export const WRITE_TOOL_SCHEMAS: ToolSchema[] = [
         description:
             'Propose changes to annotations that already exist — recolour them, add or change a '
             + 'comment, add or remove tags. Get the ids from `find_annotations` or '
-            + '`get_annotations`. Every annotation in one call receives the same change, so make '
+            + '`get_annotations`, or from a highlight made earlier in this conversation: its result '
+            + 'in the history names the annotation it became. Every annotation in one call receives the same change, so make '
             + 'one call per group: "the methods ones blue, the results ones yellow" is two calls. '
             + 'Tags are additive: name what to add and what to remove rather than replacing the '
             + 'set. Nothing is written when you call this; the user approves after your answer.',
@@ -550,6 +554,24 @@ export function buildHighlightAction(
     }
 
     const location = locations[0];
+    /*
+     * Text with nowhere to put it.
+     *
+     * A heading cited by its label can resolve to its words and no boxes. The
+     * write that followed would create nothing and still be recorded as
+     * applied, and the model would tell the user the highlight was in place.
+     * Refused here, where the model can still pick a label that has a
+     * position.
+     */
+    if (location.boxes.length === 0) {
+        return {
+            ok: false,
+            error:
+                'That passage has no position on the page to highlight: the extraction kept its words '
+                + 'but not where they sit. Cite a sentence label inside or next to it instead, or quote '
+                + 'the sentence with `text`.',
+        };
+    }
     const pageLabel = location.pageLabel ?? String(location.pageIndex + 1);
     return {
         ok: true,

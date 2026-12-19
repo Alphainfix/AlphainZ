@@ -37,7 +37,7 @@ export interface LocatedText {
 }
 
 interface SentenceLike { id?: string; text?: string; bboxes?: Rect[] }
-interface ItemLike { id?: string; kind?: string; text?: string; sentences?: SentenceLike[] }
+interface ItemLike { id?: string; kind?: string; text?: string; bbox?: Rect; sentences?: SentenceLike[] }
 interface PageLike { index?: number; label?: string; markdown?: string; items?: ItemLike[] }
 interface CitationEntryLike { id: string; kind: string; pageIndex: number; pageLabel?: string; itemId: string; sentenceId?: string }
 interface DocumentLike { pages?: PageLike[]; citationIndex?: Record<string, CitationEntryLike> }
@@ -95,11 +95,21 @@ export function buildLocatorIndex(
              * sentences' boxes rather than the item's own rect: a rect spanning
              * a paragraph covers the whitespace at the end of its last line,
              * and the highlight would visibly overshoot.
+             *
+             * An item with no sentences has no sentence boxes to unite, so it
+             * takes its own rect — one line, nothing to overshoot. Without it a
+             * heading would resolve to no boxes, and its highlight would be
+             * written as nothing while the card said applied. Its text loses
+             * the markdown marker the extraction gives a heading: the page
+             * says `Methods`, not `## Methods`.
              */
             const itemId = String(item.id ?? '');
-            const itemText = String(item.text ?? '').trim();
+            const itemText = withoutHeadingMarker(String(item.text ?? ''));
             if (!itemId || !itemText || index.has(itemId)) continue;
-            const boxes = sentences.flatMap((s) => (s.bboxes ?? []).map((b) => [b[0], b[1], b[2], b[3]]));
+            const sentenceBoxes = sentences.flatMap((s) => (s.bboxes ?? []).map((b) => [b[0], b[1], b[2], b[3]]));
+            const boxes = sentenceBoxes.length > 0 || !isRect(item.bbox)
+                ? sentenceBoxes
+                : [[item.bbox[0], item.bbox[1], item.bbox[2], item.bbox[3]]];
             index.set(itemId, {
                 id: itemId,
                 pageIndex,
@@ -111,6 +121,15 @@ export function buildLocatorIndex(
     }
 
     return index;
+}
+
+/** `## Methods` → `Methods`: the marker is the extraction's markup, not the page's text. */
+export function withoutHeadingMarker(text: string): string {
+    return text.trim().replace(/^#{1,6}\s+/, '').trim();
+}
+
+function isRect(value: unknown): value is Rect {
+    return Array.isArray(value) && value.length === 4 && value.every((n) => typeof n === 'number' && Number.isFinite(n));
 }
 
 /** Whether this document can be rendered with locators at all. */

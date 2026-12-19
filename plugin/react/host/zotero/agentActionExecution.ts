@@ -40,6 +40,7 @@ import {
     getUserFacingErrorMessage,
     undoEditNoteOrBatchAction,
 } from '../../utils/editNoteActions';
+import { wholeAnnotationFailure } from '../../../src/services/llm/actionOutcomes';
 import { confirmOverwriteManualChanges } from './components/agentActionViewHelpers';
 import { dismissActiveEditNotePreview } from './editNotePreviewLifecycle';
 
@@ -304,6 +305,21 @@ async function applyClaimedActions(
             }
 
             const result = await executeAction(action, runId);
+            /*
+             * The annotation executors answer for the batch and list failures
+             * per item, so an annotation that could not be written at all —
+             * one already on that passage, a page that cannot be read — comes
+             * back as a result with nothing created. Recorded as the failure it
+             * is, and without a result: one would read as a failed undo, and
+             * Try Again would then have nothing to re-apply.
+             */
+            const nothingWritten = wholeAnnotationFailure(actionType, result);
+            if (nothingWritten) {
+                set(setAgentActionsToErrorAtom, [action.id], nothingWritten);
+                failed.push({ actionId: action.id, error: nothingWritten });
+                logger(`agentActionExecution: ${actionType} action ${action.id} wrote nothing: ${nothingWritten}`, 1);
+                return { applied, failed };
+            }
             await set(ackAgentActionsAtom, runId, [{ action_id: action.id, result_data: result }]);
             applied.push(action.id);
             logger(`agentActionExecution: Applied ${actionType} action ${action.id}`, 1);

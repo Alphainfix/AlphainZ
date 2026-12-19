@@ -16,7 +16,7 @@
  * is what the plugin runs.
  */
 
-import { buildToolRequest, TOOL_SPECS, TOOL_SPECS_BY_NAME } from './toolSchemas';
+import { buildToolRequest, parseExternalFileId, TOOL_SPECS, TOOL_SPECS_BY_NAME } from './toolSchemas';
 import type { ToolDispatcher, ToolImagesResult } from '@beaver/agent-llm/agentLoop';
 import { hasLocators, renderPageWithLocators } from './sentenceLocators';
 
@@ -559,6 +559,68 @@ export function flattenProviderResponse(raw: any): any {
     return merged;
 }
 
+/** The request that serves files the user attached from their computer. */
+const EXTERNAL_VIEW_EVENT = 'zotero_view_images_request';
+
+/** The pages a `view_page_images` call asked for, in order and once each; page 1 when none. */
+function requestedPages(pages: unknown): number[] {
+    const numbers = (Array.isArray(pages) ? pages : [])
+        .map((page) => Number(page))
+        .filter((page) => Number.isInteger(page) && page >= 1);
+    return numbers.length > 0 ? [...new Set(numbers)] : [1];
+}
+
+/**
+ * Look at a file the user attached from their computer (`ext-<key>`): a pasted
+ * screenshot, an image or PDF dragged in.
+ *
+ * The image tools' own requests open library items only. These files are
+ * served by the view request, which takes one contiguous page range, so each
+ * page asked for is fetched on its own, with the settings library pages render
+ * with. An image has no pages and comes back whole from the first request;
+ * `view_attachment_image` on a PDF shows its first page.
+ */
+async function viewExternalFile(
+    entry: DataProviderEntry | undefined,
+    name: string,
+    key: string,
+    args: Record<string, unknown>,
+): Promise<ToolImagesResult> {
+    if (!entry) {
+        throw new Error(
+            `No executor registered for files attached from disk (event ${EXTERNAL_VIEW_EVENT}). This build cannot open ext-${key}.`,
+        );
+    }
+    const pages = name === 'view_page_images' ? requestedPages(args.pages) : [1];
+    const kept = pages.slice(0, MAX_IMAGES_PER_CALL);
+    const rendered: any[] = [];
+    let totalPages: number | null = null;
+    for (const page of kept) {
+        const raw = flattenProviderResponse(await entry.handle({
+            ...TOOL_SPECS_BY_NAME.get('view_page_images')?.defaults,
+            event: EXTERNAL_VIEW_EVENT,
+            request_id: nextRequestId(name),
+            external_file_key: key,
+            start_page: page,
+            end_page: page,
+        }));
+        if (typeof raw?.total_pages === 'number') totalPages = raw.total_pages;
+        // A page past the end is left out, and the page count says why.
+        if (raw?.error_code === 'page_out_of_range') continue;
+        if (typeof raw?.error === 'string' && raw.error) {
+            throw new Error(raw.error_code ? `${raw.error} (${raw.error_code})` : raw.error);
+        }
+        if (raw?.kind === 'image') return attachmentImageToToolResult({ image: raw.images?.[0] });
+        rendered.push(...(Array.isArray(raw?.images) ? raw.images : []));
+    }
+    const result = pageImagesToToolResult({ pages: rendered, total_pages: totalPages });
+    if (pages.length > kept.length) {
+        // Silent truncation would read as "that was all of them".
+        result.text = `${result.text} ${pages.length - kept.length} further page(s) omitted to save context.`;
+    }
+    return result;
+}
+
 export function dataProviderToolDispatcher(
     provider: Record<string, DataProviderEntry>,
     extraTools: Record<
@@ -587,6 +649,10 @@ export function dataProviderToolDispatcher(
                     images: [{ ...attached, label: 'attached image' }],
                 } satisfies ToolImagesResult;
             }
+        }
+        if (IMAGE_TOOLS.has(name)) {
+            const external = parseExternalFileId(String(args?.attachment_id ?? ''));
+            if (external) return viewExternalFile(provider[EXTERNAL_VIEW_EVENT], name, external, args ?? {});
         }
 
         const spec = TOOL_SPECS_BY_NAME.get(name);

@@ -495,6 +495,11 @@ function annotationLine(attachment: any): string | null {
 
 /** The id an attachment is named by in the preamble, and passed to tools as. */
 function attachmentId(attachment: any): string | null {
+    // A file attached from the user's computer (a pasted screenshot, a PDF
+    // dragged in) is not a library item; the reading tools open it by this id.
+    if (attachment?.type === 'external_file' && typeof attachment.ext_key === 'string' && attachment.ext_key) {
+        return `ext-${attachment.ext_key}`;
+    }
     return (
         attachment?.attachment_id ??
         attachment?.item_id ??

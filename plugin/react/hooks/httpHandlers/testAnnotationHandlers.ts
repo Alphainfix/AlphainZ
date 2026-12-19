@@ -142,6 +142,8 @@ export async function handleTestAnnotationCreateHttpRequest(
             ? await createHighlightAnnotation(
                 attachment,
                 input as CreateHighlightInput,
+                // The live tests stack annotations on one box to tell them apart by filter.
+                { allowOnExistingHighlight: true },
             )
             : await createNoteAnnotation(attachment, input as CreateNoteInput);
         const annotation = await loadAnnotation(ref);

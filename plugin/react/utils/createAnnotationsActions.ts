@@ -22,6 +22,7 @@ import {
     highlightPartComment,
     resolvedAnnotationPageLabel,
 } from '../../src/services/annotations/createAnnotation';
+import { HighlightExistsError } from '../../src/services/annotations/existingHighlights';
 import { getReadableContentKind } from '../../src/services/documentExtraction/attachmentResolution';
 import { getAttachmentFileStatus } from '../../src/services/agentDataProvider/utils';
 import { logger } from '@beaver/agent-core/platform/logger';
@@ -36,7 +37,7 @@ function mapAnnotationErrorCode(error: unknown): string {
             ? 'page_extraction_failed'
             : 'page_geometry_unavailable';
     }
-    if (error instanceof EpubAnnotationError) {
+    if (error instanceof EpubAnnotationError || error instanceof HighlightExistsError) {
         return error.code;
     }
     return 'apply_failed';

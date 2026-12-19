@@ -17,6 +17,12 @@ vi.mock('../../../react/utils/createItemActions', () => ({
     undoCreateItemActions: vi.fn(),
 }));
 
+vi.mock('../../../react/utils/createAnnotationsActions', () => ({
+    executeCreateHighlightAnnotationsAction: vi.fn(),
+    executeCreateNoteAnnotationsAction: vi.fn(),
+    undoCreateAnnotationsAction: vi.fn(),
+}));
+
 vi.mock('@beaver/agent-core/transport/clients/agentActionsService', () => ({
     agentActionsService: {
         acknowledgeActions: vi.fn().mockResolvedValue({ success: true, errors: [] }),
@@ -26,6 +32,8 @@ vi.mock('@beaver/agent-core/transport/clients/agentActionsService', () => ({
 
 import { executeEditNoteOrBatchAction } from '../../../react/utils/editNoteActions';
 import { undoCreateItemActions } from '../../../react/utils/createItemActions';
+import { executeCreateHighlightAnnotationsAction } from '../../../react/utils/createAnnotationsActions';
+import { hasFailedUndo } from '../../../react/host/zotero/components/agentActionViewHelpers';
 import { threadAgentActionsAtom } from '../../../react/agents/agentActions';
 import {
     applyAgentActionsAtom,
@@ -126,5 +134,68 @@ describe('create_item undo retry', () => {
 
         expect(undoCreateItemActions).not.toHaveBeenCalled();
         expect(result.undone).toEqual([]);
+    });
+});
+
+describe('an annotation card that placed nothing', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    const highlight = (): AgentAction => ({
+        id: 'highlight-1',
+        run_id: 'run-1',
+        toolcall_id: 'call-highlight',
+        action_type: 'create_highlight_annotations',
+        status: 'pending',
+        proposed_data: { items: [] },
+    } as AgentAction);
+
+    const REFUSAL = 'This passage already has a highlight, u-EXIST001; a second one was not added on top of it.';
+
+    it('is recorded as a failed apply, which Try Again applies again', async () => {
+        const store = createStore();
+        store.set(threadAgentActionsAtom, [highlight()]);
+        // The executor answers for the batch and lists the refusal per item.
+        vi.mocked(executeCreateHighlightAnnotationsAction).mockResolvedValueOnce({
+            created: [],
+            failed: [{ error: REFUSAL }],
+        } as any);
+
+        const first = await store.set(applyAgentActionsAtom, { actions: [highlight()], runId: 'run-1' });
+
+        expect(first.applied).toEqual([]);
+        expect(first.failed).toEqual([{ actionId: 'highlight-1', error: REFUSAL }]);
+        const failed = store.get(threadAgentActionsAtom)[0];
+        expect(failed).toMatchObject({ status: 'error', error_message: REFUSAL });
+        // Without a result: an errored record that has one is a failed undo.
+        expect(failed.result_data ?? null).toBeNull();
+        expect(hasFailedUndo([failed])).toBe(false);
+
+        vi.mocked(executeCreateHighlightAnnotationsAction).mockResolvedValueOnce({
+            created: [{ library_id: 1, zotero_key: 'NEWKEY01' }],
+            failed: [],
+        } as any);
+        const retry = await store.set(applyAgentActionsAtom, { actions: [failed], runId: 'run-1' });
+
+        expect(retry.applied).toEqual(['highlight-1']);
+        expect(store.get(threadAgentActionsAtom)[0]).toMatchObject({
+            status: 'applied',
+            result_data: { created: [{ library_id: 1, zotero_key: 'NEWKEY01' }] },
+        });
+    });
+
+    it('counts as applied when part of it was written', async () => {
+        const store = createStore();
+        store.set(threadAgentActionsAtom, [highlight()]);
+        vi.mocked(executeCreateHighlightAnnotationsAction).mockResolvedValueOnce({
+            created: [{ library_id: 1, zotero_key: 'PAGE0001' }],
+            failed: [{ error: REFUSAL }],
+        } as any);
+
+        const result = await store.set(applyAgentActionsAtom, { actions: [highlight()], runId: 'run-1' });
+
+        expect(result.applied).toEqual(['highlight-1']);
+        expect(store.get(threadAgentActionsAtom)[0].status).toBe('applied');
     });
 });

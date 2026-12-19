@@ -1,4 +1,5 @@
-import { getPref, setPref } from './prefs';
+import { clearPref, getPref, setPref } from './prefs';
+import { LEGACY_DEFAULT_ANNOTATION_AUTHORS } from '../constants/annotations';
 
 /** Preference prefixes this plugin has used, newest first. */
 export const LEGACY_PREF_PREFIXES = ['extensions.zotero.alphainreader', 'extensions.zotero.beaver'];
@@ -82,4 +83,27 @@ export function adoptLegacyPreferences(
         log(`adoptLegacyPreferences: skipped (${error})`);
     }
     return carried;
+}
+
+/**
+ * Forget an annotation author name that is only a former default.
+ *
+ * Reading already treats one as the current default (`getBeaverAnnotationAuthorName`),
+ * and the settings sync leaves it out; clearing it too means the stored
+ * preferences say what is in effect. Cheap enough to run on every start: it does
+ * nothing once the value is gone, or when it is a name of the user's own.
+ *
+ * Returns whether a value was cleared.
+ */
+export function retireLegacyAnnotationAuthor(log: (message: string) => void = () => {}): boolean {
+    try {
+        const stored = getPref('annotationAuthorName');
+        if (typeof stored !== 'string' || !LEGACY_DEFAULT_ANNOTATION_AUTHORS.has(stored.trim())) return false;
+        clearPref('annotationAuthorName');
+        log(`retireLegacyAnnotationAuthor: cleared the former default "${stored.trim()}"`);
+        return true;
+    } catch (error) {
+        log(`retireLegacyAnnotationAuthor: skipped (${error})`);
+        return false;
+    }
 }

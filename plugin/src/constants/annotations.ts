@@ -33,7 +33,26 @@ export const ALPHAIN_ANCHOR_AUTHOR = 'AlphainZ Chat';
 export const LEGACY_PLUGIN_ANNOTATION_AUTHORS = [
     'AlphainReader Chat',
     'AlphainReader',
+    'Beaver',
 ];
+
+/**
+ * Author names that were once this setting's default: Beaver's, then the
+ * first rename's.
+ *
+ * A stored one is a leftover rather than a choice — the setting has no field
+ * in the preferences — and the settings sync would otherwise keep carrying it
+ * from computer to computer, stamping new highlights with the old name.
+ * Wherever one turns up it reads as the current default.
+ */
+export const LEGACY_DEFAULT_ANNOTATION_AUTHORS: ReadonlySet<string> = new Set(['Beaver', 'AlphainReader']);
+
+/** The author name a stored value stands for: a former default reads as today's. */
+export function normalizeAnnotationAuthorName(value: string): string {
+    const trimmed = value.trim();
+    return LEGACY_DEFAULT_ANNOTATION_AUTHORS.has(trimmed) ? BEAVER_ANNOTATION_AUTHOR : trimmed;
+}
+
 export const ALPHAIN_ANCHOR_COLOR = '#e56eee';
 
 export const ZOTERO_ANNOTATION_PALETTE_COLORS: Record<string, string> = {
@@ -104,7 +123,7 @@ const BEAVER_ANNOTATION_AUTHORS = new Set([
  */
 export function getBeaverAnnotationAuthorName(): string {
     const configured = getPref('annotationAuthorName');
-    return typeof configured === 'string' ? configured.trim() : BEAVER_ANNOTATION_AUTHOR;
+    return typeof configured === 'string' ? normalizeAnnotationAuthorName(configured) : BEAVER_ANNOTATION_AUTHOR;
 }
 
 /**

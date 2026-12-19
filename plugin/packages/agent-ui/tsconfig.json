@@ -248,6 +248,7 @@
     "./src/settings/SettingsElements.tsx",
     "./src/settings/ProgressBar.tsx",
     "./src/settings/ProviderCards.tsx",
+    "./src/settings/tierChecks.ts",
     "./src/settings/OllamaGuide.tsx",
     "./src/settings/RunLimitsSection.tsx",
     "./src/settings/CustomInstructionsSection.tsx",

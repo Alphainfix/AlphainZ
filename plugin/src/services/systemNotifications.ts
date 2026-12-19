@@ -169,6 +169,74 @@ function describeApprovals(events: WSDeferredApprovalRequest[]): { title: string
 }
 
 /**
+ * How often to look for the notification server's pipe while one of our
+ * notifications can still be clicked (Windows only).
+ */
+const CLICK_PIPE_POLL_MS = 250;
+
+/** Ends the click watch of each notification name that is still up. */
+const clickWatches = new Map<string, () => void>();
+
+/**
+ * Let a click on a Windows notification reach Zotero at once, with the right to
+ * come to the front.
+ *
+ * Windows hands a click on a notification to the engine's notification server,
+ * the one program then allowed to bring another to the front. The server starts
+ * the browser the engine was built for so that it can claim the click, and
+ * Zotero has no such program, so the server waits ten seconds on a pipe named
+ * after the notification for a claim that never comes. Only then does Zotero
+ * hear of the click, without the right to come to the front. So while the
+ * notification is up, Zotero looks for that pipe itself and answers it through
+ * the engine's own `handleWindowsTag`, as the browser would: the server hands
+ * Zotero the right, and the click arrives at once.
+ *
+ * Returns the function that ends the watch, or nothing when there is nothing
+ * to watch.
+ */
+function watchForClickOnWindows(name: string, windowsTag: string): (() => void) | undefined {
+    clickWatches.get(name)?.();
+    if (!windowsTag) return undefined;
+
+    const ChromeUtils = (globalThis as any).ChromeUtils;
+    const { ctypes } = ChromeUtils.importESModule('resource://gre/modules/ctypes.sys.mjs');
+    const { AppConstants } = ChromeUtils.importESModule('resource://gre/modules/AppConstants.sys.mjs');
+    const windowsAlerts = (Components.classes as any)["@mozilla.org/system-alerts-service;1"]
+        .getService((Components.interfaces as any).nsIWindowsAlertsService);
+    const kernel32 = ctypes.open('kernel32.dll');
+    const WaitNamedPipeW = kernel32.declare(
+        'WaitNamedPipeW', ctypes.winapi_abi, ctypes.int32_t, ctypes.char16_t.ptr, ctypes.uint32_t,
+    );
+    const pipe = `\\\\.\\pipe\\${AppConstants.MOZ_APP_NAME}${windowsTag}`;
+
+    let stopped = false;
+    const stop = () => {
+        if (stopped) return;
+        stopped = true;
+        clearInterval(timer);
+        kernel32.close();
+        if (clickWatches.get(name) === stop) clickWatches.delete(name);
+    };
+    const timer = setInterval(() => {
+        // A disabled or updated plugin leaves its timers running in the window;
+        // shutdown drops this copy's store, so the watch ends itself then.
+        if (Zotero.__alphainzJotaiStore !== store) {
+            stop();
+            return;
+        }
+        // Waiting a millisecond only asks whether the pipe exists; opening it
+        // would use up the server's one connection.
+        if (WaitNamedPipeW(pipe, 1) === 0) return;
+        stop();
+        windowsAlerts.handleWindowsTag(windowsTag).catch((error: unknown) => {
+            logger(`systemNotifications: Could not claim the notification click: ${error}`, 1);
+        });
+    }, CLICK_PIPE_POLL_MS);
+    clickWatches.set(name, stop);
+    return stop;
+}
+
+/**
  * Focus the Beaver UI: raise the separate window if open, otherwise focus the
  * main Zotero window and open the sidebar.
  */
@@ -206,9 +274,25 @@ function showNotification(title: string, body: string, name: string): void {
     try {
         const alertsService = (Components.classes as any)["@mozilla.org/alerts-service;1"]
             .getService(Components.interfaces.nsIAlertsService);
+        const alert = (Components.classes as any)["@mozilla.org/alert-notification;1"]
+            .createInstance((Components.interfaces as any).nsIAlertNotification);
+        alert.init(
+            name, // shared name so notifications replace, never stack
+            NOTIFICATION_ICON,
+            title,
+            body,
+            true, // text clickable
+            "", // cookie (unused — the click handler always focuses Beaver)
+        );
 
+        let ended = false;
+        let endClickWatch: (() => void) | undefined;
         const listener = {
             observe(_subject: unknown, topic: string) {
+                if (topic === "alertclickcallback" || topic === "alertfinished") {
+                    ended = true;
+                    endClickWatch?.();
+                }
                 if (topic === "alertclickcallback") {
                     focusBeaver();
                     // Dismiss the notification so it does not linger (e.g. in the
@@ -222,15 +306,14 @@ function showNotification(title: string, body: string, name: string): void {
             },
         };
 
-        alertsService.showAlertNotification(
-            NOTIFICATION_ICON,
-            title,
-            body,
-            true, // text clickable
-            "", // cookie (unused — the click handler always focuses Beaver)
-            listener,
-            name, // shared name so notifications replace, never stack
-        );
+        alertsService.showAlert(alert, listener);
+        if (Zotero.isWin && !ended) {
+            try {
+                endClickWatch = watchForClickOnWindows(name, String(alert.id ?? ""));
+            } catch (error) {
+                logger(`systemNotifications: Clicks will reach Zotero late: ${error}`, 2);
+            }
+        }
     } catch (error) {
         // System notifications are best-effort; the in-sidebar UI remains the
         // source of truth.

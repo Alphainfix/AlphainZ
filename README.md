@@ -128,7 +128,8 @@ be added by hand, on Chat Completions or on the Responses API.
 
 Each model can be told which thinking levels it takes (the Thinking menu then offers exactly those), how
 large its context window is (a long chat is summarized before it fills 70% of it), and the most output one
-answer may use.
+answer may use. When you add a model, AlphainZ tries it at each thinking level, and whether it reads figures
+there, and ticks the levels it takes.
 
 ## Cost
 
@@ -182,6 +183,10 @@ constructs a client it never uses, and fails to load without them.
 
 ## Changelog
 
+- **0.1.84** (2026-12-19): a model you add is tried at each thinking level, and whether it reads figures
+  there; a passage that already has a highlight is not highlighted again, and new highlights are signed
+  AlphainZ; pasted screenshots and files dropped into the chat reach the model; clicking a notification on
+  Windows brings Zotero to the front.
 - **0.1.83** (2026-12-16): Gemini works again when the assistant uses two tools at once and in longer
   chats; each provider starts on its current model.
 - **0.1.82** (2026-12-01): the MCP server can be turned on on every computer; with AlphainO, the assistant can

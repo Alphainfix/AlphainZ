@@ -10,7 +10,7 @@ import { BackgroundExtractor } from "./services/backgroundExtractor";
 import { uiManager, restoreReaderSidebarWidthHandler } from "../react/ui/UIManager";
 import { getPref, setPref } from "./utils/prefs";
 import { addPendingVersionNotification } from "./utils/versionNotificationPrefs";
-import { adoptLegacyPreferences } from "./utils/legacyPrefs";
+import { adoptLegacyPreferences, retireLegacyAnnotationAuthor } from "./utils/legacyPrefs";
 import { compareVersions } from "./utils/compareVersions";
 import { disposeMuPDFWorker } from "./beaver-extract";
 import { configurePDFForBeaver } from "./utils/configurePDFForBeaver";
@@ -243,6 +243,7 @@ async function onStartup() {
         addon.data.config.prefsPrefix,
         (message) => ztoolkit.log(message),
     );
+    retireLegacyAnnotationAuthor((message) => ztoolkit.log(message));
     await adoptLegacyDatabase();
 
     const dbConnection = new Zotero.DBConnection(DB_NAME);
@@ -831,6 +832,7 @@ async function onMainWindowUnload(win: Window): Promise<void> {
         Zotero.__alphainzShuttingDown = undefined;
         Zotero.__alphainzWrittenAnnotationItems = undefined;
         Zotero.__alphainzWrittenAnnotationKeys = undefined;
+        Zotero.__alphainzApplyingSettingsImport = undefined;
 
         ztoolkit.log("onMainWindowUnload: Cleanup completed successfully");
     } catch (error: any) {
@@ -1045,6 +1047,11 @@ async function onShutdown(): Promise<void> {
         cleanupReaderToolbarMenu();
         unregisterBeaverProtocolHandler();
 
+        // Disabling or updating the plugin does not run the window-unload
+        // cleanup, so startup's preference observers are released here; left
+        // registered, the old code keeps answering preference changes.
+        stopAppearanceObserver();
+        stopSettingsSyncObserver();
         ztoolkit.unregisterAll();
         addon.data.dialog?.window?.close();
         addon.data.alive = false;
@@ -1056,6 +1063,7 @@ async function onShutdown(): Promise<void> {
         Zotero.__alphainzShuttingDown = undefined;
         Zotero.__alphainzWrittenAnnotationItems = undefined;
         Zotero.__alphainzWrittenAnnotationKeys = undefined;
+        Zotero.__alphainzApplyingSettingsImport = undefined;
         // Note: the singleton is removed from Zotero in addon/bootstrap.js's
     } catch (error) {
         ztoolkit.log("onShutdown: Error during cleanup:", error);

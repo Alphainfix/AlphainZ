@@ -15,6 +15,7 @@ import {
     prepareSnapshotAnnotationDocument,
     resolvedAnnotationPageLabel,
 } from '../../annotations/createAnnotation';
+import { HighlightExistsError } from '../../annotations/existingHighlights';
 import { getReadableContentKind } from '../../documentExtraction/attachmentResolution';
 import { checkLibraryExcluded, getAttachmentFileStatus, getDeferredToolPreference, validateLibraryAccess } from '../utils';
 import { TimeoutContext, checkAborted, TimeoutError } from '../timeout';
@@ -38,7 +39,11 @@ function mapAnnotationErrorCode(error: unknown): string {
             ? 'page_extraction_failed'
             : 'page_geometry_unavailable';
     }
-    if (error instanceof EpubAnnotationError || error instanceof SnapshotAnnotationError) {
+    if (
+        error instanceof EpubAnnotationError
+        || error instanceof SnapshotAnnotationError
+        || error instanceof HighlightExistsError
+    ) {
         return error.code;
     }
     return 'apply_failed';
