@@ -12,6 +12,16 @@ export function processPartialContent(content: string, exportRendering: boolean)
     void exportRendering;
     processed = processed.normalize("NFC").replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '');
 
+    // A literal `&nbsp;` in an answer kills the whole thread pane: opening a
+    // thread whose answer contains one (a model reaching for it to indent
+    // sub-bullets inside a table cell) throws `SyntaxError: An invalid or
+    // illegal string was specified` from the citation render path and the
+    // pane unmounts to white — chat box and all. The entity carries nothing
+    // a plain space does not, so answers trade it for one here, the same
+    // trade EditNotePreview and GenericAgentActionView already make for the
+    // text they render.
+    processed = processed.replace(/&nbsp;/g, ' ');
+
     const boldMarkers = (processed.match(/\*\*/g) || []).length;
     if (boldMarkers % 2 === 1 && !processed.endsWith('**')) {
         processed = processed + '**';
