@@ -31,6 +31,8 @@ interface PromptLike {
     custom_instructions?: string;
     attachments?: Array<Record<string, any>>;
     application_state?: Record<string, any>;
+    /** Chat filters (Sources) stored on the run; collections here scope the chat. */
+    filters?: Record<string, any>;
     /** Where the question came from; a selection question wants a short answer. */
     origin?: { kind?: string } & Record<string, any>;
 }
@@ -743,6 +745,73 @@ export function describePromptContext(prompt: PromptLike): string | null {
             );
             lines.push(`"""\n${passage}\n"""`);
         }
+    }
+
+    /*
+     * The collections the user has in view or has set as Sources.
+     *
+     * Both are captured with the run — the pane selection as
+     * `application_state.current_collections`, a chat Source as
+     * `filters.collections` — and the filters already scope the retrieval
+     * tools. But nothing ever said them out loud, so "list the papers in
+     * this collection" arrived with no "this" attached: the model answered
+     * that no collection was named, listed every collection, and asked the
+     * user to pick the one they had already picked. Naming them here, the
+     * way the reader state is named above, is the whole fix — the model can
+     * then go straight to `list_items` with the key.
+     */
+    const collectionLine = (entry: any, key: string): string => {
+        const id =
+            key && (entry.library_ref || entry.library_id != null)
+                ? ` [${entry.library_ref ?? entry.library_id}-${key}]`
+                : '';
+        const count =
+            typeof entry.item_count === 'number'
+                ? `, ${entry.item_count} item${entry.item_count === 1 ? '' : 's'}`
+                : '';
+        return `"${entry.name ?? 'unnamed'}"${id}${count} — collection_key ${key}`;
+    };
+    const seenCollectionKeys = new Set<string>();
+
+    const selected = (prompt.application_state?.current_collections ??
+        (prompt.application_state?.current_collection
+            ? [prompt.application_state.current_collection]
+            : [])) as Array<Record<string, any>>;
+    const namedSelected = selected.filter((entry) => {
+        const key = entry?.collection_key;
+        if (typeof key !== 'string' || key.length === 0 || seenCollectionKeys.has(key)) return false;
+        seenCollectionKeys.add(key);
+        return true;
+    });
+    if (namedSelected.length > 0) {
+        lines.push(
+            namedSelected.length === 1
+                ? 'The user has this collection selected, which is what "this collection" refers to:'
+                : 'The user has these collections selected, which is what "this collection" refers to:',
+        );
+        lines.push(...namedSelected.map((entry) => collectionLine(entry, entry.collection_key)));
+    }
+
+    const sources = (prompt.filters?.collections ?? []) as Array<Record<string, any>>;
+    const namedSources = sources.filter((entry) => {
+        const key = entry?.zotero_key ?? entry?.collection_key;
+        if (typeof key !== 'string' || key.length === 0 || seenCollectionKeys.has(key)) return false;
+        seenCollectionKeys.add(key);
+        return true;
+    });
+    if (namedSources.length > 0) {
+        lines.push(
+            namedSources.length === 1
+                ? 'This collection is set as a Source for this chat, which is what "this collection" refers to:'
+                : 'These collections are set as Sources for this chat, which is what "this collection" refers to:',
+        );
+        lines.push(
+            ...namedSources.map((entry) => collectionLine(entry, entry.zotero_key ?? entry.collection_key)),
+        );
+    }
+
+    if (namedSelected.length + namedSources.length > 0) {
+        lines.push('Enumerate one with `list_items` using its collection_key rather than asking which collection is meant.');
     }
 
     return lines.length > 0 ? lines.join('\n') : null;
