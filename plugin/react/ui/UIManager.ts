@@ -1,5 +1,7 @@
 import { DOMElements, SidebarLocation, UIState, CollapseState } from './types';
 import { applyReaderPaneVisibility, isStackedLayout } from '../utils/zoteroLayout';
+import { getBundleWindow } from '../../src/ui/bundleWindow';
+import { activeItemPane } from '../../src/ui/libraryPane';
 
 /**
  * Property stashed on the Beaver-authored `Zotero.Reader.onChangeSidebarWidth`
@@ -198,12 +200,13 @@ class UIManager {
         };
 
         try {
-            const win = Zotero?.getMainWindow?.();
+            const win = getBundleWindow();
             if (!win || win.closed || !win.document) {
                 return emptyElements;
             }
 
-            const itemPane = win.document.querySelector("#zotero-item-pane") as HTMLElement | null;
+            // The active library view's pane: Zotero 11 has one per library tab.
+            const itemPane = activeItemPane(win);
             const readerPane = win.document.querySelector("#zotero-context-pane") as HTMLElement | null;
 
             return {
@@ -235,7 +238,7 @@ class UIManager {
      */
     public announceSidebarState(isVisible: boolean): void {
         try {
-            const win = Zotero.getMainWindow();
+            const win = getBundleWindow();
             if (!win || win.closed || !win.document) {
                 return;
             }
@@ -259,7 +262,7 @@ class UIManager {
      */
     public focusToggleButton(): void {
         try {
-            const win = Zotero.getMainWindow();
+            const win = getBundleWindow();
             if (!win || win.closed || !win.document) {
                 return;
             }
@@ -305,7 +308,7 @@ class UIManager {
     }
 
     private handleReaderCleanup(): void {
-        const win = Zotero.getMainWindow();
+        const win = getBundleWindow();
         if (win && !win.closed) {
             applyReaderPaneVisibility(win, false);
         }
@@ -313,28 +316,30 @@ class UIManager {
 
     private handleLibraryPane(show: boolean): void {
         try {
-            const win = Zotero.getMainWindow() as unknown as CustomZoteroWindow;
+            const win = getBundleWindow() as unknown as CustomZoteroWindow;
             if (!win || win.closed || !win.ZoteroPane) {
                 return;
             }
-            const itemPane = win.ZoteroPane.itemPane;
-            
-            if (show && itemPane) {
-                this.collapseState.library = itemPane?.collapsed || null;
+            const itemPane = activeItemPane(win) as (HTMLElement & { collapsed?: boolean }) | null;
+            const sidebar = this.elements.librarySidebar as HTMLElement | null;
+
+            // Never hide the item pane's own content without the sidebar to
+            // replace it, which would leave the pane blank.
+            if (show && itemPane && sidebar) {
+                this.collapseState.library = itemPane.collapsed || null;
                 if (this.collapseState.library) {
                     itemPane.collapsed = false;
                 }
                 this.elements.libraryContent?.forEach(el => (el as HTMLElement).style.display = 'none');
-                if (this.elements.librarySidebar) {
-                    (this.elements.librarySidebar as HTMLElement).style.removeProperty('display');
-                    this.applyLibrarySidebarWidth(this.elements.librarySidebar as HTMLElement);
-                }
+                sidebar.style.removeProperty('display');
+                this.applyLibrarySidebarWidth(sidebar);
             } else {
+                // Hide the sidebar even when restoring a collapsed pane: in
+                // Zotero 11 the mount can move on to another library view's pane.
+                this.handleLibraryCleanup();
                 if (this.collapseState.library && itemPane) {
                     itemPane.collapsed = true;
-                    return;
                 }
-                this.handleLibraryCleanup();
             }
         } catch (e) {
             // Silently handle errors
@@ -343,7 +348,7 @@ class UIManager {
 
     private handleReaderPane(show: boolean): void {
         try {
-            const win = Zotero.getMainWindow();
+            const win = getBundleWindow();
             if (!win || win.closed || !win.ZoteroContextPane) {
                 return;
             }
@@ -392,7 +397,7 @@ class UIManager {
         const state = this.lastState;
         if (!state?.isVisible) return;
         try {
-            const win = Zotero.getMainWindow();
+            const win = getBundleWindow();
             if (!win || win.closed) return;
             this.elements = this.initializeElements();
             if (state.isLibraryTab) {
@@ -484,7 +489,7 @@ class UIManager {
         this.lastState = null;
 
         // Only do UI cleanup if window is still valid
-        const win = Zotero.getMainWindow();
+        const win = getBundleWindow();
         if (win && !win.closed) {
             try {
                 this.elements = this.initializeElements();

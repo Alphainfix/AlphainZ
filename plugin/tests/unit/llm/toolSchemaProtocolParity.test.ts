@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { TOOL_SPECS, buildToolRequest } from '../../../src/services/llm/toolSchemas';
+import { RUN_OPTIONS, TOOL_SPECS, buildToolRequest } from '../../../src/services/llm/toolSchemas';
 
 const PROTOCOL_PATH = fileURLToPath(
     new URL('../../../packages/agent-core/src/protocol/agentProtocol.ts', import.meta.url),
@@ -82,6 +82,10 @@ describe('tool schema / protocol parity', () => {
             const declared = interfaceFields(interfaceNameForEvent(spec.event));
             if (!declared) continue;
             for (const property of Object.keys(spec.schema.parameters.properties)) {
+                // Read by the run before the request is built; 'builds a request
+                // whose keys all exist on the wire type' checks that the request
+                // never carries one.
+                if (RUN_OPTIONS.has(property)) continue;
                 if (!declared.has(property)) {
                     drifts.push(`${spec.name}.${property}`);
                 }
@@ -159,6 +163,9 @@ describe('tool schema / protocol parity', () => {
             const args: Record<string, unknown> = {};
             for (const field of spec.schema.parameters.required ?? []) {
                 args[field] = SAMPLE[field];
+            }
+            for (const option of RUN_OPTIONS) {
+                if (option in spec.schema.parameters.properties) args[option] = true;
             }
             const request = buildToolRequest(spec.name, args, 'r');
             for (const key of Object.keys(request)) {

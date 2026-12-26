@@ -15,6 +15,9 @@ import { logger } from '@beaver/agent-core/platform/logger';
 import { dismissDiffPreview } from '../utils/noteEditorDiffPreview';
 import { eventManager } from '../events/eventManager';
 import { openBeaverWindow } from '../../src/ui/openBeaverWindow';
+import { getBundleWindow } from '../../src/ui/bundleWindow';
+import { isLibraryTabSelected } from '../../src/ui/libraryPane';
+import { syncLibrarySidebar } from '../ui/librarySidebar';
 
 /**
  * Whether the composer holds a message the user is still writing.
@@ -86,7 +89,7 @@ export function useToggleSidebar() {
 
             // Already in the desired state — no-op
             if (newIsVisible === currentlyOpen) return prev;
-            const isLibraryTab = Zotero.getMainWindow().Zotero_Tabs.selectedType === 'library';
+            const isLibraryTab = isLibraryTabSelected(getBundleWindow());
 
             logger(`useToggleSidebar: toggleChat event received - currently open: ${currentlyOpen}, will be: ${newIsVisible}, location: ${isLibraryTab ? 'library' : 'reader'}`);
 
@@ -100,7 +103,9 @@ export function useToggleSidebar() {
                 prepareComposerForOpenedPanel({ skipAutoPopulate: detail?.skipAutoPopulate, isLibraryTab });
             }
 
-            // Update UI through UIManager
+            // Update UI through UIManager, with the library sidebar in the
+            // active library view first
+            if (newIsVisible && isLibraryTab) syncLibrarySidebar();
             uiManager.updateUI({
                 isVisible: newIsVisible,
                 isLibraryTab,

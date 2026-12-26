@@ -1,4 +1,5 @@
 import { logger } from "@beaver/agent-core/platform/logger";
+import { ensureLibraryView, selectLibraryTab } from "../ui/libraryPane";
 
 /**
  * Enhanced item selection that ensures the item is visible before selecting it
@@ -14,6 +15,7 @@ export async function selectItemById(itemId: number, changeView: boolean = true,
     const item = await Zotero.Items.getAsync(itemId);
     if (!item) return false;
 
+    await ensureLibraryView(Zotero.getMainWindow());
     const zoteroPane = Zotero.getActiveZoteroPane();
     if (!zoteroPane || !zoteroPane.collectionsView) return false;
 
@@ -61,6 +63,7 @@ export async function selectItemById(itemId: number, changeView: boolean = true,
 export async function selectItem(item: Zotero.Item, changeView: boolean = true) {
     if (!item) return false;
 
+    await ensureLibraryView(Zotero.getMainWindow());
     const zoteroPane = Zotero.getActiveZoteroPane();
     if (!zoteroPane || !zoteroPane.collectionsView) return false;
 
@@ -156,13 +159,14 @@ async function switchToLibraryRoot(libraryId: number) {
 export async function selectLibrary(library: Zotero.Library) {
     if (!library) return false;
 
+    await ensureLibraryView(Zotero.getMainWindow());
     const zoteroPane = Zotero.getActiveZoteroPane();
     if (!zoteroPane || !zoteroPane.collectionsView || !zoteroPane.itemsView) return false;
 
     try {
         // Switch to the library tab so the selection is visible when the user is
         // currently viewing a reader or note tab.
-        Zotero.getMainWindow()?.Zotero_Tabs?.select('zotero-pane');
+        selectLibraryTab(Zotero.getMainWindow());
         const success = await zoteroPane.collectionsView.selectLibrary(library.libraryID);
         if (success) {
             await zoteroPane.itemsView.waitForLoad();
@@ -182,13 +186,14 @@ export async function selectLibrary(library: Zotero.Library) {
 export async function selectCollection(collection: Zotero.Collection) {
     if (!collection) return false;
 
+    await ensureLibraryView(Zotero.getMainWindow());
     const zoteroPane = Zotero.getActiveZoteroPane();
     if (!zoteroPane || !zoteroPane.collectionsView || !zoteroPane.itemsView) return false;
 
     try {
         // Switch to the library tab so the selection is visible when the user is
         // currently viewing a reader or note tab.
-        Zotero.getMainWindow()?.Zotero_Tabs?.select('zotero-pane');
+        selectLibraryTab(Zotero.getMainWindow());
         const success = await zoteroPane.collectionsView.selectCollection(collection.id);
         if (success) {
             await zoteroPane.itemsView.waitForLoad();

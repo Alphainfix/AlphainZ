@@ -230,6 +230,7 @@ import type {
     // Notes
     WSReadNoteRequest,
 } from '@beaver/agent-core/protocol/agentProtocol';
+import { selectLibraryTab } from '../../src/ui/libraryPane';
 
 
 // =============================================================================
@@ -1597,7 +1598,7 @@ async function handleTestZoteroViewHttpRequest(request: any) {
         win.resizeTo(request.width ?? win.outerWidth, request.height ?? win.outerHeight);
     }
     if (request?.openReader === 'library') {
-        win.Zotero_Tabs?.select('zotero-pane');
+        selectLibraryTab(win);
     } else if (typeof request?.openReader === 'number') {
         await Zotero.Reader.open(request.openReader);
     } else if (request?.openReader === 'any-pdf') {

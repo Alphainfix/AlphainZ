@@ -31,7 +31,10 @@ interface PromptLike {
     custom_instructions?: string;
     attachments?: Array<Record<string, any>>;
     application_state?: Record<string, any>;
-    /** Chat filters (Sources) stored on the run; collections here scope the chat. */
+    /**
+     * The Sources set in the composer: `libraries`, `collections` and `tags`,
+     * each a list or null. The library searches keep to them.
+     */
     filters?: Record<string, any>;
     /** Where the question came from; a selection question wants a short answer. */
     origin?: { kind?: string } & Record<string, any>;
@@ -563,6 +566,10 @@ function isImageAttachment(attachment: any): boolean {
 
 /** One attachment's line in the preamble. */
 function attachmentEntry(attachment: any): string {
+    if (attachment?.type === 'collection') {
+        const collection = collectionEntry(attachment);
+        if (collection) return `- ${collection}`;
+    }
     const id = attachmentId(attachment);
 
     /*
@@ -583,6 +590,63 @@ function attachmentEntry(attachment: any): string {
     if (!isImageAttachment(attachment)) return `- ${name}${id ? ` [${id}]` : ''}`;
     return `- ${name}${id ? ` [${id}]` : ''} — an image`
         + (region ? `, boxed on page ${region.page} of [${region.attachmentId}]` : '');
+}
+
+/**
+ * One collection, named the way `list_items` takes it.
+ *
+ * The key is given bare, as `collection_key`: written like an item id
+ * (`u-KEY`), it reads as a paper to open. `item_count` counts only the
+ * collection's own items, so the subcollections are named beside it — a
+ * parent reading "0 items" is not empty.
+ */
+function collectionEntry(entry: Record<string, any> | null | undefined): string | null {
+    const key = entry?.collection_key ?? entry?.zotero_key;
+    if (typeof key !== 'string' || !key) return null;
+    const name = typeof entry?.name === 'string' && entry.name ? `"${entry.name}"` : '(unnamed)';
+    const counts: string[] = [];
+    if (typeof entry?.item_count === 'number') {
+        counts.push(`${entry.item_count} item${entry.item_count === 1 ? '' : 's'}`);
+    }
+    if (typeof entry?.subcollection_count === 'number' && entry.subcollection_count > 0) {
+        counts.push(`${entry.subcollection_count} subcollection${entry.subcollection_count === 1 ? '' : 's'}`);
+    }
+    return `collection ${name} — collection_key ${key}${counts.length > 0 ? `, ${counts.join(', ')}` : ''}`;
+}
+
+/** The collections selected in the library pane when the question was asked, each named once. */
+function selectedCollectionEntries(state: Record<string, any> | undefined): string[] {
+    const listed = Array.isArray(state?.current_collections)
+        ? state!.current_collections
+        : (state?.current_collection ? [state.current_collection] : []);
+    const seen = new Set<string>();
+    const entries: string[] = [];
+    for (const collection of listed) {
+        const entry = collectionEntry(collection);
+        const key = String(collection?.collection_key ?? collection?.zotero_key ?? '');
+        if (!entry || seen.has(key)) continue;
+        seen.add(key);
+        entries.push(entry);
+    }
+    return entries;
+}
+
+/** The Sources set for the question, in the order the composer lists them. */
+function sourceEntries(filters: Record<string, any> | undefined): string[] {
+    const entries: string[] = [];
+    for (const library of Array.isArray(filters?.libraries) ? filters!.libraries : []) {
+        if (typeof library?.library_id !== 'number') continue;
+        const name = typeof library.name === 'string' && library.name ? `"${library.name}"` : '(unnamed)';
+        entries.push(`library ${name} — library_id ${library.library_id}`);
+    }
+    for (const collection of Array.isArray(filters?.collections) ? filters!.collections : []) {
+        const entry = collectionEntry(collection);
+        if (entry) entries.push(entry);
+    }
+    for (const tag of Array.isArray(filters?.tags) ? filters!.tags : []) {
+        if (typeof tag?.tag === 'string' && tag.tag) entries.push(`tag "${tag.tag}"`);
+    }
+    return entries;
 }
 
 /**
@@ -748,70 +812,39 @@ export function describePromptContext(prompt: PromptLike): string | null {
     }
 
     /*
-     * The collections the user has in view or has set as Sources.
-     *
-     * Both are captured with the run — the pane selection as
-     * `application_state.current_collections`, a chat Source as
-     * `filters.collections` — and the filters already scope the retrieval
-     * tools. But nothing ever said them out loud, so "list the papers in
-     * this collection" arrived with no "this" attached: the model answered
-     * that no collection was named, listed every collection, and asked the
-     * user to pick the one they had already picked. Naming them here, the
-     * way the reader state is named above, is the whole fix — the model can
-     * then go straight to `list_items` with the key.
+     * The collections selected in the library pane, which is what "this
+     * collection" means to the user. Without them the model is asked about a
+     * collection it was never told of, and asks back which one.
      */
-    const collectionLine = (entry: any, key: string): string => {
-        const id =
-            key && (entry.library_ref || entry.library_id != null)
-                ? ` [${entry.library_ref ?? entry.library_id}-${key}]`
-                : '';
-        const count =
-            typeof entry.item_count === 'number'
-                ? `, ${entry.item_count} item${entry.item_count === 1 ? '' : 's'}`
-                : '';
-        return `"${entry.name ?? 'unnamed'}"${id}${count} — collection_key ${key}`;
-    };
-    const seenCollectionKeys = new Set<string>();
-
-    const selected = (prompt.application_state?.current_collections ??
-        (prompt.application_state?.current_collection
-            ? [prompt.application_state.current_collection]
-            : [])) as Array<Record<string, any>>;
-    const namedSelected = selected.filter((entry) => {
-        const key = entry?.collection_key;
-        if (typeof key !== 'string' || key.length === 0 || seenCollectionKeys.has(key)) return false;
-        seenCollectionKeys.add(key);
-        return true;
-    });
-    if (namedSelected.length > 0) {
+    const selected = selectedCollectionEntries(prompt.application_state);
+    if (selected.length > 0) {
         lines.push(
-            namedSelected.length === 1
-                ? 'The user has this collection selected, which is what "this collection" refers to:'
-                : 'The user has these collections selected, which is what "this collection" refers to:',
+            selected.length === 1
+                ? 'Selected in the library, which is what "this collection" refers to:'
+                : 'Selected in the library, which is what "these collections" refers to:',
         );
-        lines.push(...namedSelected.map((entry) => collectionLine(entry, entry.collection_key)));
+        lines.push(...selected.map((entry) => `- ${entry}`));
     }
 
-    const sources = (prompt.filters?.collections ?? []) as Array<Record<string, any>>;
-    const namedSources = sources.filter((entry) => {
-        const key = entry?.zotero_key ?? entry?.collection_key;
-        if (typeof key !== 'string' || key.length === 0 || seenCollectionKeys.has(key)) return false;
-        seenCollectionKeys.add(key);
-        return true;
-    });
-    if (namedSources.length > 0) {
+    /*
+     * The Sources set for the question. The library searches keep to them on
+     * their own; this is so the model knows the answer covers them and not the
+     * whole library, and knows how to look further when the user asks.
+     */
+    const sources = sourceEntries(prompt.filters);
+    if (sources.length > 0) {
         lines.push(
-            namedSources.length === 1
-                ? 'This collection is set as a Source for this chat, which is what "this collection" refers to:'
-                : 'These collections are set as Sources for this chat, which is what "this collection" refers to:',
+            'The user set these Sources for this chat. Searches of the library cover only them; pass '
+            + '`whole_library: true` to a search only when the user asks to look beyond them:',
         );
-        lines.push(
-            ...namedSources.map((entry) => collectionLine(entry, entry.zotero_key ?? entry.collection_key)),
-        );
+        lines.push(...sources.map((entry) => `- ${entry}`));
     }
 
-    if (namedSelected.length + namedSources.length > 0) {
-        lines.push('Enumerate one with `list_items` using its collection_key rather than asking which collection is meant.');
+    const collectionNamed = selected.length > 0
+        || sources.some((entry) => entry.startsWith('collection '))
+        || attachments.some((attachment) => attachment?.type === 'collection' && collectionEntry(attachment));
+    if (collectionNamed) {
+        lines.push('`list_items` with a collection_key lists what is in that collection.');
     }
 
     return lines.length > 0 ? lines.join('\n') : null;

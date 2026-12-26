@@ -87,7 +87,16 @@ export default (env, argv) => {
             alias: {
                 '@beaver/agent-core': path.resolve(__dirname, 'packages', 'agent-core', 'src'),
                 '@beaver/agent-ui': path.resolve(__dirname, 'packages', 'agent-ui', 'src'),
-                '@beaver/agent-llm': path.resolve(__dirname, 'packages', 'agent-llm', 'src')
+                '@beaver/agent-llm': path.resolve(__dirname, 'packages', 'agent-llm', 'src'),
+                // The markdown parser decodes named character references
+                // (`&nbsp;`, `&mdash;`, …) with this package. Its browser build
+                // assigns the reference to an element's innerHTML, but Zotero's
+                // windows are XHTML documents, where that runs the XML parser
+                // and throws on every name but the five XML ones. The default
+                // build looks the name up in a table instead.
+                'decode-named-character-reference$': path.resolve(
+                    __dirname, 'node_modules', 'decode-named-character-reference', 'index.js',
+                ),
             },
         },
         plugins: [

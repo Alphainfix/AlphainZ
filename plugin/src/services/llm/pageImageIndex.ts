@@ -260,10 +260,17 @@ export async function runPageImageIndex(options: {
  * Of the rest, `pending` are still to be indexed; the others could not be read
  * on this computer (most often, the file has not been downloaded).
  */
-export function figureCoverageNote(indexed: number, total: number, pending: number): string | null {
+export function figureCoverageNote(
+    indexed: number,
+    total: number,
+    pending: number,
+    place: 'library' | 'sources' = 'library',
+): string | null {
     if (total === 0 || indexed >= total) return null;
     const unreadable = Math.max(0, total - indexed - pending);
-    const parts = [`Only ${indexed} of ${total} PDFs in this library have page images, so this searched part of the library, not all of it.`];
+    const parts = [place === 'sources'
+        ? `Only ${indexed} of the ${total} PDFs in the Sources set for this chat have page images, so this searched part of them, not all of them.`
+        : `Only ${indexed} of ${total} PDFs in this library have page images, so this searched part of the library, not all of it.`];
     if (pending > 0) parts.push(`${pending} more ${pending === 1 ? 'has' : 'have'} no page images yet.`);
     if (unreadable > 0) {
         parts.push(`${unreadable} could not be read on this computer (the file is missing or damaged).`);

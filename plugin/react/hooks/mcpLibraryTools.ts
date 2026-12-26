@@ -66,9 +66,20 @@ const VIEW_ATTACHMENT_IMAGE_SCHEMA: ToolSchema = {
     },
 };
 
+/**
+ * A search's schema without `whole_library`: that option widens a search past
+ * the Sources set in the sidebar's composer, and an MCP client has none, so it
+ * always searches the whole library.
+ */
+function withoutSourcesOption(schema: ToolSchema): ToolSchema {
+    const properties = { ...schema.parameters.properties };
+    delete properties.whole_library;
+    return { ...schema, parameters: { ...schema.parameters, properties } };
+}
+
 function assistantSchema(name: McpLibraryToolName): ToolSchema {
-    if (name === 'search_library_fulltext') return FULLTEXT_TOOL_SCHEMA;
-    if (name === 'search_library_figures') return FIGURE_TOOL_SCHEMA;
+    if (name === 'search_library_fulltext') return withoutSourcesOption(FULLTEXT_TOOL_SCHEMA);
+    if (name === 'search_library_figures') return withoutSourcesOption(FIGURE_TOOL_SCHEMA);
     if (name === 'view_attachment_image') return VIEW_ATTACHMENT_IMAGE_SCHEMA;
     const spec = TOOL_SPECS_BY_NAME.get(name);
     if (!spec) throw new Error(`No tool spec for ${name}`);

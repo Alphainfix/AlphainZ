@@ -25,6 +25,7 @@ import { clampLimit } from '../../src/services/llm/toolSchemas';
 import { libraryRefForLibraryID } from '../../src/utils/libraryIdentity';
 import { getPref } from '../../src/utils/prefs';
 import { isLibraryAccessReady } from '../../src/services/agentDataProvider/utils';
+import { candidatesWithinSources, NO_PDF_IN_SOURCES, SOURCES_SEARCHED, type SourceScope } from './sourceScope';
 
 /**
  * One sentence on how much of the library the index covers, or none when it
@@ -34,7 +35,12 @@ import { isLibraryAccessReady } from '../../src/services/agentDataProvider/utils
  * a search that quietly speaks for a quarter of the library as if it spoke for
  * all of it.
  */
-async function fulltextCoverageNote(db: any, modelId: string, listed?: FulltextCandidate[]): Promise<string | null> {
+async function fulltextCoverageNote(
+    db: any,
+    modelId: string,
+    listed?: FulltextCandidate[],
+    place: 'library' | 'sources' = 'library',
+): Promise<string | null> {
     try {
         // Counted over the searchable libraries' PDFs on both sides: passages of
         // a PDF since deleted, or of an excluded library, cover nothing searched.
@@ -43,7 +49,7 @@ async function fulltextCoverageNote(db: any, modelId: string, listed?: FulltextC
             listed ?? listAllCandidates({ titles: false }),
         ]);
         const covered = candidates.filter((candidate) => indexed.has(candidateKey(candidate))).length;
-        return coverageNote(covered, candidates.length);
+        return coverageNote(covered, candidates.length, place);
     } catch {
         return null;
     }
@@ -63,6 +69,20 @@ function searchableLibraries(): number[] {
         throw new Error('The library list is still loading. Try again in a moment.');
     }
     return store.get(searchableLibraryIdsAtom);
+}
+
+/**
+ * The PDFs a search covers: every PDF in a searchable library, or, with
+ * Sources set and the model not asking for the whole library, those within the
+ * Sources.
+ */
+async function searchedCandidates(
+    sources: SourceScope | null,
+    args: Record<string, unknown>,
+): Promise<{ candidates: FulltextCandidate[]; scoped: boolean }> {
+    const listed = await listAllCandidates({ titles: false });
+    if (!sources || args.whole_library === true) return { candidates: listed, scoped: false };
+    return { candidates: await candidatesWithinSources(listed, sources), scoped: true };
 }
 
 /** The query a search was called with; a search for nothing is refused rather than run. */
@@ -117,13 +137,17 @@ function hitTitle(items: Map<string, Zotero.Item>, hit: Hit): string | null {
 }
 
 /**
- * Full-text passage search over the whole library.
+ * Full-text passage search over the library, or over the Sources set for the
+ * question when there are any.
  *
  * Offered when an embedding provider is configured and full-text search is on.
- * Every answer states how much of the library the index covers, so a thin
+ * Every answer states how much of what it searched the index covers, so a thin
  * result over a partly built index is not read as "the library has nothing".
  */
-export function fulltextTool(runId?: string): Record<string, (args: Record<string, unknown>) => Promise<unknown>> {
+export function fulltextTool(
+    runId?: string,
+    sources: SourceScope | null = null,
+): Record<string, (args: Record<string, unknown>) => Promise<unknown>> {
     return {
         search_library_fulltext: async (args) => {
             const provider = buildEmbeddingProviderFromPrefs();
@@ -136,9 +160,10 @@ export function fulltextTool(runId?: string): Record<string, (args: Record<strin
             const query = requiredQuery('search_library_fulltext', args);
             const libraryIds = searchableLibraries();
             if (libraryIds.length === 0) return { matches: [], note: NO_SEARCHABLE_LIBRARY };
-            // The PDFs in the library now: what is searched, and what coverage
-            // is counted against.
-            const candidates = await listAllCandidates({ titles: false });
+            // The PDFs in the library now (or in the Sources): what is
+            // searched, and what coverage is counted against.
+            const { candidates, scoped } = await searchedCandidates(sources, args);
+            if (scoped && candidates.length === 0) return { matches: [], note: NO_PDF_IN_SOURCES };
             const hits = await searchChunks({
                 store: db,
                 provider,
@@ -153,10 +178,11 @@ export function fulltextTool(runId?: string): Record<string, (args: Record<strin
             // searched. Without it the model reads a thin result as evidence
             // the library has nothing on the subject, when the real answer is
             // that most of the library has never been indexed.
-            const coverage = await fulltextCoverageNote(db, modelId, candidates);
+            const coverage = await fulltextCoverageNote(db, modelId, candidates, scoped ? 'sources' : 'library');
 
             if (hits.length === 0) {
                 return {
+                    ...(scoped ? { scope: SOURCES_SEARCHED } : {}),
                     matches: [],
                     note: `No indexed passage matched.${coverage ? ` ${coverage}` : ''}`,
                 };
@@ -166,6 +192,7 @@ export function fulltextTool(runId?: string): Record<string, (args: Record<strin
             // keys is not something the model can report back to the user.
             const items = await itemsForHits(hits);
             return {
+                ...(scoped ? { scope: SOURCES_SEARCHED } : {}),
                 ...(coverage ? { coverage } : {}),
                 matches: hits.map((hit) => {
                     const attachmentId = `${libraryRefForLibraryID(hit.libraryId) ?? hit.libraryId}-${hit.attachmentKey}`;
@@ -240,7 +267,10 @@ export async function figureSearchAvailable(readsImages: boolean): Promise<boole
     }
 }
 
-export function figuresTool(): Record<string, (args: Record<string, unknown>) => Promise<unknown>> {
+/** Figure search over the library, or over the Sources set for the question when there are any. */
+export function figuresTool(
+    sources: SourceScope | null = null,
+): Record<string, (args: Record<string, unknown>) => Promise<unknown>> {
     return {
         search_library_figures: async (args) => {
             const provider = pageImageProvider();
@@ -252,7 +282,8 @@ export function figuresTool(): Record<string, (args: Record<string, unknown>) =>
             const query = requiredQuery('search_library_figures', args);
             const libraryIds = searchableLibraries();
             if (libraryIds.length === 0) return { pages: [], note: NO_SEARCHABLE_LIBRARY };
-            const candidates = await listAllCandidates({ titles: false });
+            const { candidates, scoped } = await searchedCandidates(sources, args);
+            if (scoped && candidates.length === 0) return { pages: [], note: NO_PDF_IN_SOURCES };
             // As with passages, every answer says how much of the library was
             // searched: while page images are still being built, a figure that
             // is not found may only be in a PDF that has none yet.
@@ -266,13 +297,18 @@ export function figuresTool(): Record<string, (args: Record<string, unknown>) =>
                     attachments: new Set(candidates.map(candidateKey)),
                     ...(args.limit != null ? { limit: clampLimit(args.limit, 6) } : {}),
                 }),
-                figureCoverageNoteFor(modelId, candidates),
+                figureCoverageNoteFor(modelId, candidates, scoped ? 'sources' : 'library'),
             ]);
             if (hits.length === 0) {
-                return { pages: [], note: `No indexed page image matched.${coverage ? ` ${coverage}` : ''}` };
+                return {
+                    ...(scoped ? { scope: SOURCES_SEARCHED } : {}),
+                    pages: [],
+                    note: `No indexed page image matched.${coverage ? ` ${coverage}` : ''}`,
+                };
             }
             const items = await itemsForHits(hits);
             return {
+                ...(scoped ? { scope: SOURCES_SEARCHED } : {}),
                 note: 'Pages, ranked by how closely they look like the description. Look at one with view_page_images '
                     + 'before saying what it shows.',
                 ...(coverage ? { coverage } : {}),

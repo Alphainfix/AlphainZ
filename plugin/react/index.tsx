@@ -1,13 +1,10 @@
 import React, { useEffect } from 'react';
-import { createRoot } from 'react-dom/client';
 import { Provider } from 'jotai';
 import { configurePDFForBeaver } from '../src/utils/configurePDFForBeaver';
-import LibrarySidebar from './components/LibrarySidebar';
 import { useZoteroSync } from './hooks/useZoteroSync';
 import { useEmbeddingIndex } from './hooks/useEmbeddingIndex';
 import { useFulltextIndex } from './hooks/useFulltextIndex';
 import { useAuth } from './hooks/useAuth';
-import ReaderSidebar from './components/ReaderSidebar';
 import WindowSidebar from './components/WindowSidebar';
 import FloatingPopupRoot from './components/FloatingPopupRoot';
 import PreferencesWindow from './components/PreferencesWindow';
@@ -57,6 +54,9 @@ import { setSupabaseAuthPolicy } from '@beaver/agent-core/transport/supabaseClie
 import { registerZoteroBusyContext } from '../src/services/busyContext';
 import { registerZoteroSyncPause } from '../src/services/syncPause';
 import { notifyWorkerStartFailure } from './utils/workerUnavailableNotice';
+import { mountRoot, unmountFromElement, unmountAllRoots } from './ui/surfaceRoots';
+import { renderAiSidebar as renderSidebarInto, syncLibrarySidebar } from './ui/librarySidebar';
+import { setBundleWindow } from '../src/ui/bundleWindow';
 
 // Configure the PDF package (webpack bundle copy). The esbuild bundle
 // configures its own copy from `src/hooks.ts`. Both must run because each
@@ -240,61 +240,24 @@ const GlobalContextInitializer = () => {
     return null; // This component does not render any UI
 };
 
-// Store root references for proper cleanup
-const rootsMap = new Map<HTMLElement, any>();
-
 /**
  * Renders the GlobalContextInitializer into a dedicated DOM element.
  * This should be called once per window.
  */
 export function renderGlobalInitializer(domElement: HTMLElement) {
-    // Clean up any existing root first
-    const existingRoot = rootsMap.get(domElement);
-    if (existingRoot) {
-        existingRoot.unmount();
-        rootsMap.delete(domElement);
-    }
-
-    const root = createRoot(domElement);
-    rootsMap.set(domElement, root);
-    
-    root.render(
+    setBundleWindow(domElement.ownerDocument?.defaultView);
+    return mountRoot(
+        domElement,
         <Provider store={store}>
             <GlobalContextInitializer />
-        </Provider>
+        </Provider>,
     );
-    
-    return root;
 }
 
-const App = ({ location }: { location: 'library' | 'reader' }) => {
-    // Return the sidebar based on location
-    return (
-        location === 'library' ? <LibrarySidebar /> : <ReaderSidebar />
-    );
-};
-
+/** Renders a sidebar into its mount point in the main window. */
 export function renderAiSidebar(domElement: HTMLElement, location: 'library' | 'reader') {
-    // Clean up any existing root first
-    const existingRoot = rootsMap.get(domElement);
-    if (existingRoot) {
-        existingRoot.unmount();
-        rootsMap.delete(domElement);
-    }
-
-    const root = createRoot(domElement);
-    rootsMap.set(domElement, root);
-
-    // Render the component
-    root.render(
-        <Provider store={store}>
-            <LanguageBoundary root={domElement}>
-                <App location={location} />
-            </LanguageBoundary>
-        </Provider>
-    );
-    
-    return root;
+    setBundleWindow(domElement.ownerDocument?.defaultView);
+    return renderSidebarInto(domElement, location);
 }
 
 /**
@@ -302,25 +265,14 @@ export function renderAiSidebar(domElement: HTMLElement, location: 'library' | '
  * Uses the shared Jotai store for consistent state.
  */
 export function renderWindowSidebar(domElement: HTMLElement) {
-    // Clean up any existing root first
-    const existingRoot = rootsMap.get(domElement);
-    if (existingRoot) {
-        existingRoot.unmount();
-        rootsMap.delete(domElement);
-    }
-
-    const root = createRoot(domElement);
-    rootsMap.set(domElement, root);
-
-    root.render(
+    return mountRoot(
+        domElement,
         <Provider store={store}>
             <LanguageBoundary root={domElement}>
                 <WindowSidebar />
             </LanguageBoundary>
-        </Provider>
+        </Provider>,
     );
-
-    return root;
 }
 
 /**
@@ -328,25 +280,15 @@ export function renderWindowSidebar(domElement: HTMLElement) {
  * Displays notifications independent of the sidebar (bottom-right corner).
  */
 export function renderFloatingPopup(domElement: HTMLElement) {
-    // Clean up any existing root first
-    const existingRoot = rootsMap.get(domElement);
-    if (existingRoot) {
-        existingRoot.unmount();
-        rootsMap.delete(domElement);
-    }
-
-    const root = createRoot(domElement);
-    rootsMap.set(domElement, root);
-
-    root.render(
+    setBundleWindow(domElement.ownerDocument?.defaultView);
+    return mountRoot(
+        domElement,
         <Provider store={store}>
             <LanguageBoundary root={domElement}>
                 <FloatingPopupRoot />
             </LanguageBoundary>
-        </Provider>
+        </Provider>,
     );
-
-    return root;
 }
 
 /**
@@ -354,41 +296,30 @@ export function renderFloatingPopup(domElement: HTMLElement) {
  * Uses the shared Jotai store for consistent state.
  */
 export function renderPreferencesWindow(domElement: HTMLElement, initialTab?: PreferencePageTab | null, initialActionsCategoryFilter?: ActionCategoryFilter | null, initialActionId?: string | null) {
-    // Clean up any existing root first
-    const existingRoot = rootsMap.get(domElement);
-    if (existingRoot) {
-        existingRoot.unmount();
-        rootsMap.delete(domElement);
-    }
-
-    const root = createRoot(domElement);
-    rootsMap.set(domElement, root);
-
-    root.render(
+    return mountRoot(
+        domElement,
         <Provider store={store}>
             <PreferencesWindow
                 initialTab={initialTab ?? undefined}
                 initialActionsCategoryFilter={initialActionsCategoryFilter ?? undefined}
                 initialActionId={initialActionId ?? undefined}
             />
-        </Provider>
+        </Provider>,
     );
-
-    return root;
 }
 
 /**
- * Unmount a React root from a DOM element
+ * Unmount a React root from a DOM element, and every root this copy of the
+ * bundle still holds — including a library sidebar whose Zotero 11 library
+ * view closed with it inside, which no id lookup finds.
  */
-export function unmountFromElement(domElement: HTMLElement) {
-    const root = rootsMap.get(domElement);
-    if (root) {
-        root.unmount();
-        rootsMap.delete(domElement);
-        return true;
-    }
-    return false;
-}
+export { unmountFromElement, unmountAllRoots };
+
+/**
+ * Put the library sidebar in the window's active library view (Zotero 11 has
+ * one per library tab, built when the tab is first shown).
+ */
+export { syncLibrarySidebar };
 
 /**
  * Dev-only cleanup hook called by the esbuild bundle before React unmounts.

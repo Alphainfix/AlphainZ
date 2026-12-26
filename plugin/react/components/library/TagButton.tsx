@@ -9,6 +9,7 @@ import { ChipWithPopup, type ChipPopupContent } from '@beaver/agent-ui/chat/Chip
 import { ChipButton } from '../agentRuns/requestChips/ChipButton';
 import { ChipRemovableIcon } from '../agentRuns/requestChips/ChipRemovableIcon';
 import { t } from '../../../src/utils/i18n';
+import { ensureLibraryView, selectLibraryTab } from '../../../src/ui/libraryPane';
 
 const MAX_TAGBUTTON_TEXT_LENGTH = 20;
 
@@ -34,12 +35,13 @@ export const TagButton: React.FC<TagButtonProps> = ({
     // direct "select" mechanism like collections, so we switch to the tag's
     // library and apply it as a tag filter.
     const filterByTag = async () => {
+        await ensureLibraryView(Zotero.getMainWindow());
         const zoteroPane = Zotero.getActiveZoteroPane();
         if (!zoteroPane) return;
         try {
             // Switch to the library tab so the filter is visible when the user is
             // currently viewing a reader or note tab.
-            Zotero.getMainWindow()?.Zotero_Tabs?.select('zotero-pane');
+            selectLibraryTab(Zotero.getMainWindow());
             if (zoteroPane.collectionsView) {
                 await zoteroPane.collectionsView.selectLibrary(tag.libraryId);
             }

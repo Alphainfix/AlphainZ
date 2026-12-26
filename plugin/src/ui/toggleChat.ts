@@ -1,4 +1,5 @@
 import { eventManager } from '../../react/events/eventManager';
+import { isLibraryTabSelected } from './libraryPane';
 
 /**
 * Toggle the chat panel on and off.
@@ -8,8 +9,7 @@ import { eventManager } from '../../react/events/eventManager';
 */
 export function triggerToggleChat(win: Window) {
     win = Zotero.getMainWindow();
-    const selectedType = win.Zotero_Tabs.selectedType;
-    const location = selectedType === 'library' ? 'library' : 'reader';
+    const location = isLibraryTabSelected(win) ? 'library' : 'reader';
     eventManager.dispatch('toggleChat', { 
         location: location
     });

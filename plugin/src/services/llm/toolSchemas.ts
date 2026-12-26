@@ -93,6 +93,25 @@ const pagingProperties = {
     offset: { type: 'integer', description: 'Rows to skip, for paging.', minimum: 0 },
 } as const;
 
+/**
+ * Offered on the four library searches. With Sources set in the composer a
+ * search covers only them (`react/atoms/sourceScope.ts`); this is how the model
+ * searches the rest when the user asks it to.
+ */
+export const WHOLE_LIBRARY_PROPERTY = {
+    type: 'boolean',
+    description:
+        'Search the whole library instead of only the Sources the user set for this chat. Only when the '
+        + 'user asks to look beyond those Sources; without Sources it changes nothing.',
+} as const;
+
+/**
+ * Arguments the run consumes before a request is built, which never reach the
+ * wire: `whole_library` is read by the Sources scope. `buildToolRequest` drops
+ * them, so no dispatch path hands a handler a field it does not know.
+ */
+export const RUN_OPTIONS: ReadonlySet<string> = new Set(['whole_library']);
+
 export const TOOL_SPECS: ToolSpec[] = [
     {
         name: 'item_search_by_topic',
@@ -121,6 +140,7 @@ export const TOOL_SPECS: ToolSpec[] = [
                         items: { type: 'string' },
                         description: 'Tag names; results match any of them.',
                     },
+                    whole_library: WHOLE_LIBRARY_PROPERTY,
                     ...pagingProperties,
                 },
                 required: ['topic_query'],
@@ -156,6 +176,7 @@ export const TOOL_SPECS: ToolSpec[] = [
                     },
                     year_min: { type: 'integer', description: 'Earliest publication year.' },
                     year_max: { type: 'integer', description: 'Latest publication year.' },
+                    whole_library: WHOLE_LIBRARY_PROPERTY,
                     ...pagingProperties,
                 },
                 required: [],
@@ -669,7 +690,7 @@ export function buildToolRequest(
 function stripUndefined(args: Record<string, unknown>): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(args)) {
-        if (value !== undefined) out[key] = value;
+        if (value !== undefined && !RUN_OPTIONS.has(key)) out[key] = value;
     }
     return out;
 }

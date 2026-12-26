@@ -18,6 +18,7 @@
  */
 
 import type { ToolSchema } from '@beaver/agent-llm/types';
+import { WHOLE_LIBRARY_PROPERTY } from './toolSchemas';
 
 /** Colour the agent's own highlights, so they are distinguishable at a glance. */
 export const AGENT_HIGHLIGHT_COLOR = 'blue';
@@ -468,6 +469,7 @@ export const FULLTEXT_TOOL_SCHEMA: ToolSchema = {
                 type: 'integer',
                 description: 'Maximum passages to return (default 8).',
             },
+            whole_library: WHOLE_LIBRARY_PROPERTY,
         },
         required: ['query'],
     },
@@ -494,6 +496,7 @@ export const FIGURE_TOOL_SCHEMA: ToolSchema = {
                 type: 'integer',
                 description: 'Maximum pages to return (default 6).',
             },
+            whole_library: WHOLE_LIBRARY_PROPERTY,
         },
         required: ['query'],
     },

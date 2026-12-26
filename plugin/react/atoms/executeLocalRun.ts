@@ -79,6 +79,7 @@ import {
 } from './importDestination';
 import { indexItemAttachmentsAtom } from './fulltextIndex';
 import { figureSearchAvailable, figuresTool, fulltextTool } from './librarySearchTools';
+import { sourceScopeFromFilters, withSourceScope } from './sourceScope';
 import { obsidianForQuestion } from '../../src/services/obsidian';
 import { awaitApproval, nextApprovalId, settleLocalApproval } from '../utils/localApprovals';
 import { awaitAnswer, nextQuestionId, resolveLocalQuestion, type QuestionOutcome } from '../utils/localQuestions';
@@ -2645,15 +2646,18 @@ export async function executeLocalRequest(
     // applies to the next message without a restart.
     const limits = readRunLimits();
     const sharedLiterature = literatureBudget(limits.literatureLookups);
-    const rawDispatch = withLibrarySearchBudget(dataProviderToolDispatcher(provider, {
+    // The Sources set in the composer for this question: the library searches
+    // keep to them unless the model asks for the whole library.
+    const sources = sourceScopeFromFilters(prompt?.filters);
+    const rawDispatch = withLibrarySearchBudget(withSourceScope(dataProviderToolDispatcher(provider, {
         search_web_literature: webSearchTool(foundLiterature, set, sharedLiterature, signal),
         ...literatureTools(foundLiterature, set, sharedLiterature, signal),
         ask_user_question: askUserQuestionTool(set, signal, isStopped),
         // No executor: the chips are rendered from the call's own arguments,
         // so calling it is the whole effect.
         return_suggestions: async () => 'Suggestions shown to the user.',
-        ...(fulltextAvailable ? fulltextTool(run.id) : {}),
-        ...(figuresAvailable ? figuresTool() : {}),
+        ...(fulltextAvailable ? fulltextTool(run.id, sources) : {}),
+        ...(figuresAvailable ? figuresTool(sources) : {}),
         ...(writesAllowed
             ? writeTools(provider, set, foundLiterature, run.id, isStopped, run.thread_id ?? request.thread_id ?? run.id)
             : {}),
@@ -2663,7 +2667,7 @@ export async function executeLocalRequest(
         // that came with the message — no executor can open it by id.
         readsImages: config.readsImages,
         attachedImages: attachedImagesFromPrompt(prompt),
-    }), limits.librarySearches);
+    }), sources), limits.librarySearches);
 
     /*
      * Note which documents the run actually opened.
@@ -2702,7 +2706,11 @@ export async function executeLocalRequest(
     logger(
         `executeLocalRequest: run ${run.id}, ${messages.length} messages, ${
             config.tools.length + 1
-        } tools, ${vault.schemas.length} Obsidian tools (${vault.promptState})`,
+        } tools, ${vault.schemas.length} Obsidian tools (${vault.promptState})${
+            sources
+                ? `, Sources: ${sources.libraryIds.length} libraries, ${sources.collections.length} collections, ${sources.tags.length} tags`
+                : ''
+        }`,
     );
 
     try {

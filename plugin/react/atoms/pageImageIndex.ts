@@ -168,6 +168,7 @@ async function letTextGoFirst(signal?: AbortSignal, stopWaiting?: () => boolean)
 export async function figureCoverageNoteFor(
     modelId: string,
     listed?: PageImageCandidate[],
+    place: 'library' | 'sources' = 'library',
 ): Promise<string | null> {
     const db = (Zotero as any).AlphainZ?.db;
     if (!db?.getPageImagedAttachmentKeys) return null;
@@ -183,7 +184,7 @@ export async function figureCoverageNoteFor(
             if (done.has(key)) indexed += 1;
             else if (!failedThisSession.has(key)) pending += 1;
         }
-        return figureCoverageNote(indexed, candidates.length, pending);
+        return figureCoverageNote(indexed, candidates.length, pending, place);
     } catch (error) {
         logger(`page images: could not count coverage for a search: ${error}`, 2);
         return null;

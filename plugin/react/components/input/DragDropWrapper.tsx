@@ -19,12 +19,14 @@ interface DragDropWrapperProps {
     children: React.ReactNode;
 }
 
-/** True when the drag carries OS files (not Zotero objects). */
+/** True when the drag carries OS files (not Zotero objects). Firefox 153 lists them as `Files` only. */
 const isFileDrag = (dataTransfer: DataTransfer): boolean =>
     !dataTransfer.types.includes('zotero/item')
     && !dataTransfer.types.includes('zotero/annotation')
     && !dataTransfer.types.includes('zotero/collection')
-    && (dataTransfer.types.includes('application/x-moz-file') || dataTransfer.types.includes('text/x-moz-url'));
+    && (dataTransfer.types.includes('Files')
+        || dataTransfer.types.includes('application/x-moz-file')
+        || dataTransfer.types.includes('text/x-moz-url'));
 
 /**
  * Extract dropped OS files as nsIFile objects via Zotero's drag helper, which

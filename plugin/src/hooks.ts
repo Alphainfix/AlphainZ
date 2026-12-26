@@ -537,7 +537,27 @@ async function adoptLegacyDocumentCache(db: BeaverDB): Promise<void> {
     }
 }
 
+/**
+ * Main windows this plugin instance has attached to. Startup attaches every
+ * open main window while Zotero may also be reporting the same window; a
+ * second attach would load a second renderer into it.
+ */
+const attachedWindows = new WeakSet<Window>();
+
 async function onMainWindowLoad(win: Window): Promise<void> {
+    if (win.closed) return;
+    if (attachedWindows.has(win)) {
+        // Already attached. The renderer puts the library sidebar into a
+        // library view that appeared since (Zotero 11 builds them lazily).
+        try {
+            (win as any).AlphainZReact?.syncLibrarySidebar?.();
+        } catch (e) {
+            ztoolkit.log(`onMainWindowLoad: library sidebar sync failed: ${e}`);
+        }
+        return;
+    }
+    attachedWindows.add(win);
+
     // Create ztoolkit for every window
     addon.data.ztoolkit = createZToolkit();
 
@@ -587,6 +607,7 @@ async function onMainWindowLoad(win: Window): Promise<void> {
  */
 async function onMainWindowUnload(win: Window): Promise<void> {
     ztoolkit.log("onMainWindowUnload: Starting cleanup");
+    attachedWindows.delete(win);
 
     try {
         // Close first: later steps can await, and the window may be gone when

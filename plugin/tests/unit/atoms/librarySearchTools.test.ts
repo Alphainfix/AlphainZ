@@ -46,7 +46,10 @@ vi.mock('../../../src/utils/libraryIdentity', () => ({
     libraryRefForLibraryID: (id: number) => (id === 1 ? 'u' : `g${id * 100}`),
 }));
 vi.mock('../../../src/utils/prefs', () => ({ getPref: () => undefined }));
-vi.mock('../../../src/services/agentDataProvider/utils', () => ({ isLibraryAccessReady: () => state.ready }));
+vi.mock('../../../src/services/agentDataProvider/utils', () => ({
+    isLibraryAccessReady: () => state.ready,
+    getCollectionScopeItemIds: vi.fn(async () => []),
+}));
 
 import { figureSearchAvailable, figuresTool, fulltextTool } from '../../../react/atoms/librarySearchTools';
 
@@ -211,5 +214,47 @@ describe('figureSearchAvailable', () => {
         expect(await figureSearchAvailable(true)).toBe(false);
         db.getPageImagedAttachmentKeys.mockResolvedValue(new Set(['5/PDF00005']));
         expect(await figureSearchAvailable(true)).toBe(true);
+    });
+});
+
+describe('the Sources set for the question', () => {
+    const labSource = { libraryIds: [5], collections: [], tags: [] };
+
+    it('searches passages only within the Sources, and says so', async () => {
+        const result: any = await fulltextTool('run-1', labSource).search_library_fulltext({ query: 'x' });
+        const call = (searchChunks.mock.calls[0] as any[])[0];
+        expect([...call.attachments]).toEqual(['5/PDF00005']);
+        expect(result.scope).toContain('Only the Sources');
+    });
+
+    it('searches the whole library when the model asks for it', async () => {
+        const result: any = await fulltextTool('run-1', labSource).search_library_fulltext({ query: 'x', whole_library: true });
+        const call = (searchChunks.mock.calls[0] as any[])[0];
+        expect([...call.attachments]).toEqual(['1/PDF00001', '5/PDF00005']);
+        expect(result.scope).toBeUndefined();
+    });
+
+    it('says the Sources hold no PDF rather than searching the library', async () => {
+        const empty = { libraryIds: [9], collections: [], tags: [] };
+        const result: any = await fulltextTool('run-1', empty).search_library_fulltext({ query: 'x' });
+        expect(searchChunks).not.toHaveBeenCalled();
+        expect(result).toEqual({ matches: [], note: expect.stringContaining('hold no PDF') });
+        const figures: any = await figuresTool(empty).search_library_figures({ query: 'a plot' });
+        expect(searchPageImages).not.toHaveBeenCalled();
+        expect(figures).toEqual({ pages: [], note: expect.stringContaining('hold no PDF') });
+    });
+
+    it('keeps figure searches within the Sources too', async () => {
+        const result: any = await figuresTool(labSource).search_library_figures({ query: 'a plot' });
+        const call = (searchPageImages.mock.calls[0] as any[])[0];
+        expect([...call.attachments]).toEqual(['5/PDF00005']);
+        expect(result.scope).toContain('Only the Sources');
+    });
+
+    it('searches every PDF in the library when no Source is set', async () => {
+        const result: any = await fulltextTool('run-1', null).search_library_fulltext({ query: 'x' });
+        const call = (searchChunks.mock.calls[0] as any[])[0];
+        expect([...call.attachments]).toEqual(['1/PDF00001', '5/PDF00005']);
+        expect(result.scope).toBeUndefined();
     });
 });

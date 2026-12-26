@@ -10,6 +10,7 @@ import rehypeKatex from 'rehype-katex';
 import { escapeCurrencyDollars, normalizeMathDelimiters, normalizeMathEnvironments } from '../../utils/mathNormalization';
 import deepmerge from 'deepmerge';
 import NoteDisplay, { StreamingNoteBlock } from './NoteDisplay';
+import MarkdownErrorBoundary from './MarkdownErrorBoundary';
 import { 
     preprocessCitations, 
     createPreprocessState 
@@ -270,14 +271,22 @@ function parseContentIntoSegments(content: string): Segment[] {
 }
 
 
-const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(function MarkdownRenderer({
+const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(function MarkdownRenderer(props) {
+    return (
+        <MarkdownErrorBoundary content={props.content} className={props.className ?? 'markdown'}>
+            <MarkdownContent {...props} />
+        </MarkdownErrorBoundary>
+    );
+});
+
+function MarkdownContent({
     content,
     className = 'markdown',
     exportRendering = false,
     messageId,
     runId,
     enableNoteBlocks = true
-}) {
+}: MarkdownRendererProps) {
     // Heavy preprocessing: skip when content/flags are unchanged (e.g. parent re-render).
     const processedSegments = React.useMemo(() => {
         const processedContent = processPartialContent(content, exportRendering);
@@ -357,6 +366,6 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(function Ma
             })}
         </div>
     );
-});
+}
 
 export default MarkdownRenderer;

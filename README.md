@@ -183,6 +183,9 @@ constructs a client it never uses, and fails to load without them.
 
 ## Changelog
 
+- **0.1.85** (2026-12-26): works in Zotero 11; an answer with `&nbsp;` or a similar character no longer
+  blanks the whole pane; the assistant is told which collection is selected and which Sources you set, and
+  with Sources set, searches stay within them unless you ask for the whole library.
 - **0.1.84** (2026-12-19): a model you add is tried at each thinking level, and whether it reads figures
   there; a passage that already has a highlight is not highlighted again, and new highlights are signed
   AlphainZ; pasted screenshots and files dropped into the chat reach the model; clicking a notification on

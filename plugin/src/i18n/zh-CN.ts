@@ -1598,6 +1598,10 @@ export const ZH_CN: Readonly<Record<string, string>> = {
   "Filter library by tag":
     "按标签筛选文献库",
 
+  // react/components/messages/MarkdownErrorBoundary.tsx
+  "This message could not be formatted. Showing its text as is.":
+    "这条消息没能排版，下面是它的原文。",
+
   // react/components/messages/NoteDisplay.tsx
   "Reveal in Zotero":
     "在 Zotero 中显示",

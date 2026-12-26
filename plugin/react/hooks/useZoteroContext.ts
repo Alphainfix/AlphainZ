@@ -1,7 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { logger } from '@beaver/agent-core/platform/logger';
-import { isLibraryTabAtom } from '../atoms/ui';
+import { isLibraryTabAtom, selectedZoteroTabIdAtom } from '../atoms/ui';
+import { getBundleWindow } from '../../src/ui/bundleWindow';
+import { isLibraryTabType, isOwnTabEvent } from '../../src/ui/libraryPane';
 import {
     selectedZoteroItemsAtom,
     selectedZoteroItemCountAtom,
@@ -166,6 +168,13 @@ export function useZoteroContext() {
     const searchableLibraryIdsKey = searchableLibraryIds.join(',');
     const setRecentlyAddedTodayCount = useSetAtom(recentlyAddedTodayCountAtom);
     const setLibraryItemCount = useSetAtom(libraryItemCountAtom);
+    // `ZoteroPane.itemsView` / `collectionsView` belong to the active library
+    // view. Zotero 11 has one per library tab and builds its trees after the
+    // tab is first selected: attach again when another library tab becomes
+    // active, and when the selected one finishes loading.
+    const selectedTabId = useAtomValue(selectedZoteroTabIdAtom);
+    const libraryTabKey = isLibraryTab ? selectedTabId : null;
+    const [libraryViewRevision, setLibraryViewRevision] = useState(0);
 
     // A note tab may be discovered before profile exclusions and the local
     // library list finish loading. updateNoteItemAtom safely defers that first
@@ -173,7 +182,7 @@ export function useZoteroContext() {
     // whenever the searchable set changes in Preferences.
     useEffect(() => {
         if (!isLibraryAccessReady) return;
-        const mainWindow = Zotero.getMainWindow();
+        const mainWindow = getBundleWindow();
         const selectedTab = mainWindow?.Zotero_Tabs?._tabs?.find(
             (tab: any) => tab.id === mainWindow.Zotero_Tabs.selectedID,
         );
@@ -196,7 +205,7 @@ export function useZoteroContext() {
     }, [isLibraryAccessReady, searchableLibraryIdsKey, setNoteItem]);
 
     useEffect(() => {
-        const mainWindow = Zotero.getMainWindow();
+        const mainWindow = getBundleWindow();
         const zp = mainWindow?.ZoteroPane;
         if (!zp) {
             logger('useZoteroContext: ZoteroPane not available', 2);
@@ -337,8 +346,10 @@ export function useZoteroContext() {
                 event: string,
                 type: string,
                 ids: string[] | number[],
+                extraData?: any,
             ) {
-                if (type !== 'tab') return;
+                if (type !== 'tab' || mainWindow.closed) return;
+                if (!isOwnTabEvent(mainWindow, extraData, ids[0])) return;
 
                 if (event === 'select') {
                     const selectedTab = mainWindow.Zotero_Tabs._tabs.find(
@@ -355,6 +366,11 @@ export function useZoteroContext() {
                         (tab: any) => tab.id === loadedTabId,
                     );
                     if (!loadedTab) return;
+                    if (isLibraryTabType(loadedTab.type)) {
+                        // The selected library view has built its trees.
+                        setLibraryViewRevision((revision) => revision + 1);
+                        return;
+                    }
                     await setNoteItemFromTab(loadedTab);
                 }
             },
@@ -403,9 +419,15 @@ export function useZoteroContext() {
         // --- Cleanup ---
         return () => {
             logger('useZoteroContext: cleaning up');
-            cv?.onSelect?.removeListener(handleCollectionSelect);
-            iv?.onSelect?.removeListener(handleItemSelect);
-            iv?.onRefresh?.removeListener(handleItemsRefresh);
+            // A closed Zotero 11 library view has already torn down its trees,
+            // and their event dispatchers throw on removal. A throw here would
+            // unmount every hook of the context initializer.
+            const detach = (remove: () => void) => {
+                try { remove(); } catch { /* the view is gone */ }
+            };
+            detach(() => cv?.onSelect?.removeListener(handleCollectionSelect));
+            detach(() => iv?.onSelect?.removeListener(handleItemSelect));
+            detach(() => iv?.onRefresh?.removeListener(handleItemsRefresh));
             if (moduleItemNotifierId === itemObserverId) {
                 Zotero.Notifier.unregisterObserver(itemObserverId);
                 moduleItemNotifierId = null;
@@ -417,6 +439,8 @@ export function useZoteroContext() {
         };
     }, [
         isLibraryTab,
+        libraryTabKey,
+        libraryViewRevision,
         setSelectedItems,
         setSelectedItemCount,
         setLibraryView,

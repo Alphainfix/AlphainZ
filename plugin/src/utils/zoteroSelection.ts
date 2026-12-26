@@ -48,6 +48,11 @@ function readSelection<T>(
     fromSingular: (value: any) => T[],
 ): T[] {
     if (!zp) return [];
+    // Zotero 11 builds a library tab's view, collections tree included, the
+    // first time the tab is shown: a session restored on a reader tab has no
+    // tree yet, and a view still being built has none for a moment. Nothing
+    // is selected then, and no accessor has failed.
+    if (Array.isArray(zp.libraryViews) && !zp.collectionsView) return [];
 
     // Remembered so that a read where every rung failed can be reported once;
     // a rung that throws is silent as long as a later one succeeds.

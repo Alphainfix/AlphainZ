@@ -298,6 +298,56 @@ describe('zoteroSelection', () => {
         });
     });
 
+    describe('a library tab whose collections tree is not built yet', () => {
+        // Zotero 11 restores a session on a reader tab without building the
+        // library tab's view, and builds a view a moment before its collections
+        // tree; the pane's collectionsView reads as null until the tree exists.
+        const unbuilt = (libraryView: any = null) => ({
+            libraryViews: libraryView ? [libraryView] : [],
+            libraryView,
+            collectionsView: null,
+            getSelectedCollections() {
+                return (this as any).collectionsView.getSelectedCollections();
+            },
+            getSelectedLibraryID() {
+                return (this as any).collectionsView.getSelectedLibraryID();
+            },
+        });
+
+        it('reads as nothing selected, and logs no failure', async () => {
+            vi.resetModules();
+            const fresh = await import('../../../src/utils/zoteroSelection');
+            loggerCalls.length = 0;
+
+            expect(fresh.getSelectedCollections(unbuilt())).toEqual([]);
+            expect(fresh.getSelectedLibraryIds(unbuilt())).toEqual([]);
+            expect(loggerCalls).toEqual([]);
+        });
+
+        it('reads as nothing selected while the view is still building its tree', async () => {
+            vi.resetModules();
+            const fresh = await import('../../../src/utils/zoteroSelection');
+            loggerCalls.length = 0;
+
+            const building = unbuilt({ tabID: 'zotero-pane', collectionsView: null });
+            expect(fresh.getSelectedCollections(building)).toEqual([]);
+            expect(fresh.getSelectedLibraryIds(building)).toEqual([]);
+            expect(loggerCalls).toEqual([]);
+        });
+
+        it('reads the selection once the tree exists', () => {
+            const tree = { getSelectedCollections: () => [collection('BUILT')] };
+            const view = { tabID: 'zotero-pane', collectionsView: tree };
+            const zp = {
+                libraryViews: [view],
+                libraryView: view,
+                collectionsView: tree,
+                getSelectedCollections: () => tree.getSelectedCollections(),
+            };
+            expect(getSelectedCollections(zp).map((c: any) => c.key)).toEqual(['BUILT']);
+        });
+    });
+
     describe('failure logging', () => {
         // Suppression state lives for the life of the module (a broken pane API
         // should not spam the log), so this needs a fresh module instance rather

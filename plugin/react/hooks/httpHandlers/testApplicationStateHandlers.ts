@@ -44,6 +44,7 @@ import {
     isLibraryTabAtom,
     isSidebarVisibleAtom,
 } from '../../atoms/ui';
+import { selectLibraryTab } from '../../../src/ui/libraryPane';
 
 /** Snapshot of which Beaver surfaces are currently open. */
 function getSurfaces() {
@@ -225,7 +226,7 @@ export async function handleTestSelectTabHttpRequest(request: any): Promise<any>
     }
 
     if (tab === 'library') {
-        tabs.select('zotero-pane');
+        selectLibraryTab(mainWindow);
     } else if (library_id != null && zotero_key != null) {
         const item = await Zotero.Items.getByLibraryAndKeyAsync(library_id, zotero_key);
         if (!item) return { ok: false, error: 'not_found' };

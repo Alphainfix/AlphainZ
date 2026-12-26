@@ -6,6 +6,7 @@ import { KeyboardManager } from "../utils/keyboardManager";
 import { getPref } from "../utils/prefs";
 import { PreferencePageTab } from "../../react/atoms/ui";
 import { ActionCategoryFilter } from "@beaver/agent-core/types/actions";
+import { activeItemPane, createSidebarMount } from "./libraryPane";
 
 let keyboardManager: KeyboardManager | null = null;
 
@@ -24,6 +25,8 @@ interface BeaverWindow extends Window {
         renderFloatingPopup: (container: Element) => any;
         renderPreferencesWindow: (container: Element, initialTab?: PreferencePageTab | null, initialActionsCategoryFilter?: ActionCategoryFilter | null) => any;
         unmountFromElement: (container: Element) => boolean;
+        unmountAllRoots?: () => number;
+        syncLibrarySidebar?: () => boolean;
     };
 }
 
@@ -45,49 +48,29 @@ export class BeaverUIFactory {
         this.removeChatPanel(win);
         ztoolkit.log("registerChatPanel: previous panel removed");
 
-        /**
-         * Create mounting points for React components
-         */
-        function createMountingElement(id: string, location: 'library' | 'reader') {
-            const mountPoint = win.document.createXULElement("vbox");
-            mountPoint.setAttribute("id", id);
-            // `alphainz-root` is the scoping root for @beaver/agent-ui's shared
-            // sheets: they select `.alphainz-root .foo`, so the class has to sit
-            // on exactly the elements that carry a `alphainz-pane-*` id or the
-            // utility layer stops matching inside this pane.
-            mountPoint.setAttribute("class", "alphainz-root display-flex flex-1 h-full min-w-0");
-            // A pane created after startup still has to pick up the theme.
-            applyAppearance();
-            mountPoint.setAttribute("style", "min-width: 0px; display: none;");
-            
-            // Create a div inside the vbox as mount point for the React component
-            const reactContainer = win.document.createElement("div");
-            reactContainer.setAttribute("id", `alphainz-react-root-${location}`);
-            reactContainer.setAttribute("data-location", location);
-            reactContainer.setAttribute("class", "display-flex flex-1 flex-col h-full min-w-0");
-            mountPoint.appendChild(reactContainer);
-            
-            return { mountPoint, reactContainer };
-        }
-
-        // Create and append mounting points
-        const itemPane = win.document.getElementById("zotero-item-pane");
+        // Create and append mounting points. A Zotero 11 window that has not
+        // shown its library tab yet has no item pane: the renderer adds the
+        // library sidebar once one exists (`react/ui/librarySidebar.tsx`).
+        const itemPane = activeItemPane(win);
         const contextPane = win.document.getElementById("zotero-context-pane");
         ztoolkit.log(`registerChatPanel: itemPane=${Boolean(itemPane)} contextPane=${Boolean(contextPane)} (${windowHref})`);
 
         if (itemPane) {
             ztoolkit.log("registerChatPanel: creating library mount point");
-            const { mountPoint: libraryMount } = createMountingElement("alphainz-pane-library", "library");
+            const { mountPoint: libraryMount } = createSidebarMount(win.document, "library");
             itemPane.appendChild(libraryMount);
             ztoolkit.log("registerChatPanel: appended library mount point");
         }
 
         if (contextPane) {
             ztoolkit.log("registerChatPanel: creating reader mount point");
-            const { mountPoint: readerMount } = createMountingElement("alphainz-pane-reader", "reader");
+            const { mountPoint: readerMount } = createSidebarMount(win.document, "reader");
             contextPane.appendChild(readerMount);
             ztoolkit.log("registerChatPanel: appended reader mount point");
         }
+
+        // After the appends: it themes the panes it finds in the document.
+        applyAppearance();
 
         // Add toggle button to toolbar
         this.addToolbarButton(win);
@@ -412,6 +395,16 @@ export class BeaverUIFactory {
                 });
             }
             
+            // Every root the window's bundle still holds, including a library
+            // sidebar whose Zotero 11 library view closed with it inside: the
+            // id lookups above no longer find it in the document.
+            try {
+                const unmounted = win.AlphainZReact?.unmountAllRoots?.() ?? 0;
+                if (unmounted) ztoolkit.log(`Unmounted ${unmounted} remaining React root(s)`);
+            } catch (e: any) {
+                ztoolkit.log(`Error unmounting remaining React roots: ${e.message}`);
+            }
+
             // Fallback: try to unmount using stored roots
             const roots = this.windowRoots.get(win);
             if (roots && roots.size > 0) {
