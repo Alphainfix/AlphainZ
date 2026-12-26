@@ -69,3 +69,15 @@ describe('processPartialContent', () => {
         expect(processPartialContent('a\u200Bb\u00ADc', false)).toBe('abc');
     });
 });
+
+describe('processPartialContent: &nbsp;', () => {
+    it('replaces a literal &nbsp; with a plain space', () => {
+        // Regression: an answer containing `&nbsp;` (a model indenting
+        // sub-bullets inside a table cell) white-screened the whole thread
+        // pane on open — SyntaxError from the citation render path.
+        const content = '| Assessment | • sway<br>&nbsp;&nbsp;– trained task |';
+        expect(processPartialContent(content, false)).toBe(
+            '| Assessment | • sway<br>  – trained task |',
+        );
+    });
+});
